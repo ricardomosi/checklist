@@ -1,5 +1,6 @@
 // Service Worker para PWA WebAPK e funcionamento offline resiliente
-const CACHE_NAME = 'checklist-jpatricio-v15';
+const CACHE_NAME = 'checklist-jpatricio-v16';
+const MEDIA_CACHE_NAME = 'checklist-media-v1';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -31,7 +32,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        keys.filter((key) => key !== CACHE_NAME && key !== MEDIA_CACHE_NAME).map((key) => caches.delete(key))
       );
     })
   );
@@ -40,12 +41,31 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
-  // Estratégia Network-first com fallback para Cache
+  const reqUrl = event.request.url;
+
+  // Cache-first para mídias públicas do Supabase Storage (evita consumo repetido de Cached Egress)
+  if (reqUrl.includes('.supabase.co/storage/v1/object/public/') && !event.request.headers.has('range')) {
+    event.respondWith(
+      caches.open(MEDIA_CACHE_NAME).then((cache) => {
+        return cache.match(event.request).then((cachedMedia) => {
+          if (cachedMedia) return cachedMedia;
+          return fetch(event.request).then((networkResponse) => {
+            if (networkResponse && networkResponse.status === 200) {
+              cache.put(event.request, networkResponse.clone());
+            }
+            return networkResponse;
+          });
+        });
+      })
+    );
+    return;
+  }
+
+  // Estratégia Network-first com fallback para Cache (ativos locais da aplicação)
   event.respondWith(
     fetch(event.request)
       .then((networkResponse) => {
-        // Se a resposta for válida, armazena no cache para offline
-        if (networkResponse && networkResponse.status === 200 && event.request.url.startsWith(self.location.origin)) {
+        if (networkResponse && networkResponse.status === 200 && reqUrl.startsWith(self.location.origin)) {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(event.request, responseToCache);

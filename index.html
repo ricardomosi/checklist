@@ -1465,8 +1465,8 @@
     <!-- ==================== SCRIPT PRINCIPAL ==================== -->
     <script>
         // CONFIGURAÇÕES SUPABASE
-        const SUPABASE_URL = "https://ooqmhjnqgbgvzxfggpel.supabase.co";
-        const SUPABASE_KEY = "sb_publishable_8JfrWRO22BdneRFnCn37FA_oZ0fW7Iy";
+        const SUPABASE_URL = "https://hvovofesrjabuycorwok.supabase.co";
+        const SUPABASE_KEY = "sb_publishable_6m1Cjh12GEoGEjab3dHEAg_U_VOseWu";
 
         let db = null;
         try {
@@ -1941,13 +1941,17 @@
                             }
                         }
                         if (isUuid && idReal) {
+                            const perguntasNuvem = (perguntas || []).map((p) => {
+                                const fotoLimpa = (typeof p?.foto_url === 'string' && p.foto_url.trim().startsWith('data:')) ? null : (p?.foto_url || null);
+                                return { ...p, foto_url: fotoLimpa };
+                            });
                             try {
-                                await db.from('maquinas').update({ checklist_customizado: perguntas }).eq('id', idReal);
+                                await db.from('maquinas').update({ checklist_customizado: perguntasNuvem }).eq('id', idReal);
                             } catch (_) {}
 
                             try {
                                 await db.from('maquina_especificacoes').delete().eq('maquina_id', idReal).eq('categoria', 'componente_foto');
-                                const fotosSpecs = perguntas.filter(p => p.foto_url).map(p => ({
+                                const fotosSpecs = perguntasNuvem.filter(p => p.foto_url).map(p => ({
                                     maquina_id: idReal,
                                     categoria: 'componente_foto',
                                     item_nome: p.id || p.title,
@@ -2018,9 +2022,13 @@
             try {
                 // Carrega maquinas com suas especificações vinculadas
                 let maquinas = [];
+                let specsJaCarregadas = false;
                 try {
                     const { data: mData } = await db.from('maquinas').select('*, maquina_especificacoes(*)');
-                    if (mData && mData.length > 0) maquinas = mData;
+                    if (mData && mData.length > 0) {
+                        maquinas = mData;
+                        specsJaCarregadas = true;
+                    }
                 } catch (_) {}
 
                 if (!maquinas || maquinas.length === 0) {
@@ -2028,9 +2036,15 @@
                     if (mData) maquinas = mData;
                 }
 
-                // Carrega todas as fotos de componentes gravadas na tabela maquina_especificacoes para disponibilizar offline/mobile
+                // Reaproveita especificações já embutidas na consulta de maquinas para evitar consulta duplicada
                 try {
-                    const { data: allSpecs } = await db.from('maquina_especificacoes').select('*');
+                    let allSpecs = [];
+                    if (specsJaCarregadas) {
+                        allSpecs = maquinas.flatMap(m => Array.isArray(m.maquina_especificacoes) ? m.maquina_especificacoes : []);
+                    } else {
+                        const { data: specsData } = await db.from('maquina_especificacoes').select('*');
+                        if (Array.isArray(specsData)) allSpecs = specsData;
+                    }
                     if (Array.isArray(allSpecs) && allSpecs.length > 0) {
                         try { localStorage.setItem('jp_specs_cache', JSON.stringify(allSpecs)); } catch(_) {}
                         maquinas.forEach(m => {
@@ -2071,10 +2085,14 @@
                     try { localStorage.setItem('jp_operadores_cache', JSON.stringify(ops)); } catch (_) {}
                 }
 
-                const { data: chks } = await db.from('checklists').select('*, checklist_observacoes(*)').order('created_at', { ascending: false }).limit(500);
+                const { data: chks } = await db
+                    .from('checklists')
+                    .select('id, maquina_id, empilhadeira, operador, horimetro, tem_problema, created_at, respostas_customizadas')
+                    .order('created_at', { ascending: false })
+                    .limit(60);
                 if (chks && chks.length > 0) {
                     cacheGestor.checklists = chks;
-                    try { localStorage.setItem('jp_checklists_cache', JSON.stringify(chks.slice(0, 150))); } catch (_) {}
+                    try { localStorage.setItem('jp_checklists_cache', JSON.stringify(chks)); } catch (_) {}
                 }
 
                 atualizarSelectSOS();
@@ -4189,7 +4207,7 @@ DIRETRIZES OBRIGATÓRIAS:
                             const fileName = `chk_${checklistId}_obs_${i + 1}_${Date.now()}.webm`;
                             const { error: uploadErr } = await db.storage
                                 .from('checklist-audios')
-                                .upload(fileName, blobParaEnvio, { contentType: obs.mimeType || 'audio/webm' });
+                                .upload(fileName, blobParaEnvio, { contentType: obs.mimeType || 'audio/webm', cacheControl: '31536000' });
 
                             if (!uploadErr) {
                                 const { data: pubUrl } = db.storage.from('checklist-audios').getPublicUrl(fileName);
@@ -4533,7 +4551,7 @@ DIRETRIZES OBRIGATÓRIAS:
                                             const fileName = `chk_${chkId}_obs_${oIdx + 1}_${Date.now()}.webm`;
                                             const { error: upErr } = await db.storage
                                                 .from('checklist-audios')
-                                                .upload(fileName, audioBlob, { contentType: obsItem.mimeType || 'audio/webm' });
+                                                .upload(fileName, audioBlob, { contentType: obsItem.mimeType || 'audio/webm', cacheControl: '31536000' });
 
                                             if (!upErr) {
                                                 const { data: pubData } = db.storage
@@ -4832,8 +4850,14 @@ DIRETRIZES OBRIGATÓRIAS:
         let anoAtualCalendario = new Date().getFullYear();
         let dataBaseSemanal = new Date(); // Referência para navegação semanal
 
-        async function carregarDadosGestor() {
+        let ultimaAtualizacaoGestor = 0;
+
+        async function carregarDadosGestor(forcar = false) {
             if (carregandoGestor) return;
+            if (!forcar && dadosGestorCarregados && (Date.now() - ultimaAtualizacaoGestor < 10000)) {
+                renderizarAbaAtualGestor();
+                return;
+            }
             carregandoGestor = true;
 
             const container = document.getElementById('gestor-conteudo');
@@ -4855,7 +4879,10 @@ DIRETRIZES OBRIGATÓRIAS:
             try {
                 const [resMaq, resChk, resOS, resSOS, resOps] = await Promise.all([
                     db.from('maquinas').select('*, maquina_especificacoes(*)').order('unidade').order('codigo'),
-                    db.from('checklists').select('*, checklist_observacoes(*)').order('created_at', { ascending: false }).limit(500),
+                    db.from('checklists')
+                        .select('id, maquina_id, tipo_checklist, empilhadeira, operador, horimetro, respostas_customizadas, tem_problema, resumo_ia, status_ia, categoria, tipo_maquina, unidade, observacao_texto, created_at, checklist_observacoes(id, checklist_id, ordem, texto_original, texto_corrigido_ia, audio_url, created_at)')
+                        .order('created_at', { ascending: false })
+                        .limit(350),
                     db.from('ordens_manutencao').select('*').order('created_at', { ascending: false }),
                     db.from('chamados_emergencia').select('*').order('created_at', { ascending: false }).limit(20),
                     db.from('operadores').select('*').order('nome')
@@ -4873,6 +4900,7 @@ DIRETRIZES OBRIGATÓRIAS:
                     try { localStorage.setItem('jp_operadores_cache', JSON.stringify(listaOperadores)); } catch (_) {}
                 }
                 dadosGestorCarregados = true;
+                ultimaAtualizacaoGestor = Date.now();
 
                 const elCountChk = document.getElementById('count-checklists');
                 const elCountOS = document.getElementById('count-os');
@@ -4887,7 +4915,7 @@ DIRETRIZES OBRIGATÓRIAS:
             } catch (err) {
                 console.error("Erro ao carregar dados do gestor:", err);
                 if (!dadosGestorCarregados && container) {
-                    container.innerHTML = `<div role="alert" class="p-6 text-red-700 bg-white rounded-xl border border-red-200"><h3 class="font-semibold">Não foi possível atualizar os dados</h3><p class="mt-2">${escaparHTML(err.message || 'Verifique a conexão e tente novamente.')}</p><button class="filter-reset" onclick="carregarDadosGestor()">Tentar novamente</button></div>`;
+                    container.innerHTML = `<div role="alert" class="p-6 text-red-700 bg-white rounded-xl border border-red-200"><h3 class="font-semibold">Não foi possível atualizar os dados</h3><p class="mt-2">${escaparHTML(err.message || 'Verifique a conexão e tente novamente.')}</p><button class="filter-reset" onclick="carregarDadosGestor(true)">Tentar novamente</button></div>`;
                 }
             } finally {
                 carregandoGestor = false;
@@ -10405,18 +10433,22 @@ DIRETRIZES OBRIGATÓRIAS:
             mudarSubAbaPerfil('historico');
             document.getElementById('modal-perfil-equipamento').classList.remove('hidden');
 
-            // Busca assíncrona do histórico completo de checklists/horímetros da máquina para KPI e lista fiel de horímetros
-            if (db && navigator.onLine && maq.codigo) {
+            // Busca assíncrona do histórico completo de checklists/horímetros da máquina (com cache de 60s para economizar egress)
+            window._historicoMaqTs = window._historicoMaqTs || {};
+            const ultimoFetchMaq = window._historicoMaqTs[maq.codigo] || 0;
+            const precisaBuscarHistorico = !Array.isArray(window.historicoChecklistsPorMaquina[maq.codigo]) || (Date.now() - ultimoFetchMaq > 60000);
+            if (db && navigator.onLine && maq.codigo && precisaBuscarHistorico) {
                 const isUuid = Boolean(maq.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(maq.id)));
                 const codLimpo = String(maq.codigo).replace(/"/g, '');
                 let q = db.from('checklists')
                     .select('id, empilhadeira, maquina_id, horimetro, operador, tem_problema, created_at, respostas_customizadas');
                 q = isUuid ? q.or(`empilhadeira.eq."${codLimpo}",maquina_id.eq.${maq.id}`) : q.eq('empilhadeira', maq.codigo);
                 q.order('created_at', { ascending: false })
-                    .limit(500)
+                    .limit(120)
                     .then(({ data, error }) => {
                         if (error || !Array.isArray(data)) return;
                         window.historicoChecklistsPorMaquina[maq.codigo] = data;
+                        window._historicoMaqTs[maq.codigo] = Date.now();
                         if (equipamentoSelecionado && equipamentoSelecionado.codigo === maq.codigo) {
                             if (subAbaPerfilAtual === 'historico') renderSubAbaHistorico(equipamentoSelecionado);
                             else if (subAbaPerfilAtual === 'preventivas') renderSubAbaPerfil();
@@ -11436,6 +11468,7 @@ DIRETRIZES OBRIGATÓRIAS:
                             .from(bucketNome)
                             .upload(nomeArquivo, blobComprimido, {
                                 contentType: 'image/webp',
+                                cacheControl: '31536000',
                                 upsert: true
                             });
 
@@ -11445,6 +11478,7 @@ DIRETRIZES OBRIGATÓRIAS:
                                 .from(bucketNome)
                                 .upload(nomeArquivo, blobComprimido, {
                                     contentType: 'image/webp',
+                                    cacheControl: '31536000',
                                     upsert: true
                                 });
                         }
@@ -11989,19 +12023,15 @@ DIRETRIZES OBRIGATÓRIAS:
                         preview.classList.remove('hidden');
                     }
                     if (placeholder) placeholder.classList.add('hidden');
-                    if (inputUrl) inputUrl.value = dataUrl;
 
                     if (equipamentoSelecionado) {
-                        equipamentoSelecionado.foto_url = dataUrl;
-                        try {
-                            localStorage.setItem('perfil_foto_' + equipamentoSelecionado.codigo, dataUrl);
-                        } catch(err){}
-                        atualizarHeaderPerfil(equipamentoSelecionado);
+                        const fotoAnterior = equipamentoSelecionado.foto_url || '';
+                        atualizarHeaderPerfil({ ...equipamentoSelecionado, foto_url: dataUrl });
 
-                        // Sincronização Global no Supabase (Storage + Tabela maquinas)
+                        // Sincronização Global no Supabase (Storage + Tabela maquinas) — nunca envia Base64 para o Postgres
                         canvas.toBlob(async function(blob) {
                             if (!blob) return;
-                            let finalUrl = dataUrl;
+                            let finalUrl = '';
                             const codAtual = equipamentoSelecionado ? equipamentoSelecionado.codigo : '';
                             if (db && codAtual) {
                                 try {
@@ -12009,7 +12039,7 @@ DIRETRIZES OBRIGATÓRIAS:
                                     const fileName = `${cleanCode}_${Date.now()}.webp`;
                                     const { error: upErr } = await db.storage
                                         .from('fotos-equipamentos')
-                                        .upload(fileName, blob, { contentType: 'image/webp', upsert: true });
+                                        .upload(fileName, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: true });
 
                                     if (!upErr) {
                                         const { data: pubData } = db.storage.from('fotos-equipamentos').getPublicUrl(fileName);
@@ -12021,23 +12051,27 @@ DIRETRIZES OBRIGATÓRIAS:
                                     console.warn("Storage upload aviso:", errStorage);
                                 }
 
-                                try {
-                                    await db.from('maquinas').update({
-                                        foto_url: finalUrl,
-                                        updated_at: new Date()
-                                    }).eq('codigo', codAtual);
-                                    console.log("Foto sincronizada globalmente no Supabase:", finalUrl);
-                                } catch(dbErr) {
-                                    console.warn("Aviso ao salvar foto_url no Supabase:", dbErr);
+                                if (finalUrl && !finalUrl.startsWith('data:')) {
+                                    try {
+                                        await db.from('maquinas').update({
+                                            foto_url: finalUrl,
+                                            updated_at: new Date()
+                                        }).eq('codigo', codAtual);
+                                        console.log("Foto sincronizada globalmente no Supabase:", finalUrl);
+                                    } catch(dbErr) {
+                                        console.warn("Aviso ao salvar foto_url no Supabase:", dbErr);
+                                    }
                                 }
                             }
 
-                            if (equipamentoSelecionado && equipamentoSelecionado.codigo === codAtual) {
+                            if (finalUrl && !finalUrl.startsWith('data:') && equipamentoSelecionado && equipamentoSelecionado.codigo === codAtual) {
                                 equipamentoSelecionado.foto_url = finalUrl;
                                 if (inputUrl) inputUrl.value = finalUrl;
                                 try {
                                     localStorage.setItem('perfil_foto_' + codAtual, finalUrl);
                                 } catch(err){}
+                            } else if (!finalUrl && equipamentoSelecionado && equipamentoSelecionado.codigo === codAtual) {
+                                equipamentoSelecionado.foto_url = fotoAnterior;
                                 const mInCache = (cacheGestor.maquinas || []).find(m => m.codigo === codAtual);
                                 if (mInCache) mInCache.foto_url = finalUrl;
                                 atualizarHeaderPerfil(equipamentoSelecionado);
@@ -13331,13 +13365,18 @@ DIRETRIZES OBRIGATÓRIAS:
                 }]).select();
 
                 if (error) throw error;
-                if (data && data[0] && data[0].numero_os) {
-                    osIdentificador = ` (O.S. #${data[0].numero_os})`;
+                if (data && data[0]) {
+                    if (data[0].numero_os) {
+                        osIdentificador = ` (O.S. #${data[0].numero_os})`;
+                    }
+                    cacheGestor.ordens = Array.isArray(cacheGestor.ordens) ? [data[0], ...cacheGestor.ordens] : [data[0]];
+                    const elCountOS = document.getElementById('count-os');
+                    if (elCountOS) elCountOS.innerText = cacheGestor.ordens.filter(o => o.status !== 'concluido').length;
                 }
 
                 alert(`Manutenção agendada com sucesso para ${m.codigo}! Ela aparecerá no Calendário e no Kanban.${osIdentificador}`);
                 fecharModalPerfil();
-                carregarDadosGestor();
+                renderizarAbaAtualGestor();
             } catch (e) {
                 console.error("Erro ao agendar manutenção no perfil:", e);
                 alert("Erro ao agendar manutenção: " + (e.message || "Tente novamente."));
@@ -13353,23 +13392,27 @@ DIRETRIZES OBRIGATÓRIAS:
             const placa = document.getElementById('dados-placa').value.trim();
             const chassi = document.getElementById('dados-chassi').value.trim();
             const operador = document.getElementById('dados-operador') ? document.getElementById('dados-operador').value.trim() : '';
-            const fotoUrl = document.getElementById('dados-foto-url') ? document.getElementById('dados-foto-url').value.trim() : '';
+            const fotoUrlRaw = document.getElementById('dados-foto-url') ? document.getElementById('dados-foto-url').value.trim() : '';
+            const fotoUrl = (fotoUrlRaw && !fotoUrlRaw.startsWith('data:')) ? fotoUrlRaw : '';
+            const fotoAtualLimpa = (m.foto_url && !String(m.foto_url).trim().startsWith('data:')) ? m.foto_url : '';
+            const fotoPersistida = fotoUrl || fotoAtualLimpa || null;
 
+            const codigoAnterior = m.codigo;
             m.codigo = codigo;
             m.unidade = unidade;
             m.modelo = modelo;
             m.placa = placa || null;
             m.chassi = chassi || null;
             m.operador_atual = operador || null;
-            if (fotoUrl) m.foto_url = fotoUrl;
+            if (fotoPersistida) m.foto_url = fotoPersistida;
 
             try {
                 localStorage.setItem('perfil_extra_' + m.codigo, JSON.stringify({
                     operador_atual: operador,
-                    foto_url: m.foto_url || fotoUrl
+                    foto_url: fotoPersistida
                 }));
-                if (fotoUrl) {
-                    localStorage.setItem('perfil_foto_' + m.codigo, fotoUrl);
+                if (fotoPersistida) {
+                    localStorage.setItem('perfil_foto_' + m.codigo, fotoPersistida);
                 }
             } catch (e) {}
 
@@ -13381,28 +13424,31 @@ DIRETRIZES OBRIGATÓRIAS:
                     placa: placa || null,
                     chassi: chassi || null,
                     operador_atual: operador || null,
-                    foto_url: m.foto_url || fotoUrl || null,
+                    foto_url: fotoPersistida,
                     updated_at: new Date()
                 };
 
-                await db.from('maquinas').update(updatePayload).eq('codigo', m.codigo);
-                const mInCache = (cacheGestor.maquinas || []).find(maq => maq.codigo === m.codigo);
+                await db.from('maquinas').update(updatePayload).eq('codigo', codigoAnterior);
+                const mInCache = (cacheGestor.maquinas || []).find(maq => maq.codigo === codigoAnterior || maq.id === m.id);
                 if (mInCache) {
-                    mInCache.operador_atual = operador;
+                    mInCache.codigo = codigo;
+                    mInCache.unidade = unidade;
+                    mInCache.operador_atual = operador || null;
                     mInCache.foto_url = updatePayload.foto_url;
                     mInCache.modelo = modelo;
-                    mInCache.placa = placa;
+                    mInCache.placa = placa || null;
+                    mInCache.chassi = chassi || null;
                 }
                 alert("Dados técnicos, operador e foto atualizados com sucesso para todos os usuários!");
                 atualizarHeaderPerfil(m);
                 fecharModalPerfil();
-                carregarDadosGestor();
+                renderizarAbaAtualGestor();
             } catch (e) {
                 console.warn("Aviso ao salvar dados no Supabase:", e);
                 alert("Dados salvos com sucesso no sistema local!");
                 atualizarHeaderPerfil(m);
                 fecharModalPerfil();
-                carregarDadosGestor();
+                renderizarAbaAtualGestor();
             }
         }
 
@@ -14079,6 +14125,7 @@ DIRETRIZES OBRIGATÓRIAS:
                         .from('fotos-operadores')
                         .upload(nomeArquivo, blobComprimido, {
                             contentType: 'image/jpeg',
+                            cacheControl: '31536000',
                             upsert: true
                         });
 
@@ -14383,6 +14430,7 @@ DIRETRIZES OBRIGATÓRIAS:
                         .from('fotos-equipamentos')
                         .upload(nomeArquivo, blobComprimido, {
                             contentType: 'image/webp',
+                            cacheControl: '31536000',
                             upsert: true
                         });
 
@@ -16483,7 +16531,7 @@ DIRETRIZES OBRIGATÓRIAS:
                     const fileName = `sos_${Date.now()}.webm`;
                     const { error } = await db.storage
                         .from('checklist-audios')
-                        .upload(fileName, sosAudioBlob, { contentType: 'audio/webm' });
+                        .upload(fileName, sosAudioBlob, { contentType: 'audio/webm', cacheControl: '31536000' });
                     
                     if (!error) {
                         const { data: pubUrl } = db.storage.from('checklist-audios').getPublicUrl(fileName);
