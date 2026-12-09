@@ -1034,6 +1034,66 @@
         </div>
     </div>
 
+    <!-- ==================== MODAL DE ALERTA DE LUBRIFICAÇÃO (PRÉ-CHECKLIST) ==================== -->
+    <div id="modal-alerta-lubrificacao" role="alertdialog" aria-modal="true" aria-labelledby="alerta-lub-titulo" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-[9998] hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border-4 border-amber-500 flex flex-col max-h-[92vh]">
+            <div class="bg-gradient-to-r from-amber-500 to-orange-600 px-5 py-4 text-white flex items-center gap-3.5 shrink-0">
+                <div class="w-12 h-12 rounded-2xl bg-white/20 border border-white/30 flex items-center justify-center text-2xl shrink-0 shadow-inner">
+                    <i class="fa-solid fa-oil-can animate-pulse"></i>
+                </div>
+                <div class="min-w-0">
+                    <span class="inline-block text-[10px] font-mono-num font-extrabold uppercase tracking-widest bg-black/20 px-2 py-0.5 rounded-full">
+                        Aviso Obrigatório
+                    </span>
+                    <h3 id="alerta-lub-titulo" class="text-lg sm:text-xl font-extrabold leading-tight mt-0.5">
+                        Hoje é dia de lubrificação!
+                    </h3>
+                </div>
+            </div>
+
+            <div class="p-5 sm:p-6 overflow-y-auto space-y-4 text-center">
+                <div class="flex flex-col items-center gap-2.5">
+                    <div id="alerta-lub-foto-wrap" class="w-24 h-24 rounded-2xl overflow-hidden bg-amber-50 border-2 border-amber-300 shadow-sm flex items-center justify-center shrink-0">
+                        <img id="alerta-lub-foto" src="" alt="Foto da máquina" class="w-full h-full object-cover hidden">
+                        <i id="alerta-lub-icone-fallback" class="fa-solid fa-gears text-4xl text-amber-600"></i>
+                    </div>
+                    <div>
+                        <div id="alerta-lub-maquina-nome" class="text-2xl font-extrabold text-slate-900 font-mono-num tracking-tight">MÁQUINA</div>
+                        <div id="alerta-lub-maquina-modelo" class="text-xs font-semibold text-slate-500 mt-0.5"></div>
+                    </div>
+                </div>
+
+                <div class="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 text-left space-y-2">
+                    <div class="flex items-start gap-2.5">
+                        <i class="fa-solid fa-triangle-exclamation text-amber-600 text-lg mt-0.5 shrink-0"></i>
+                        <p id="alerta-lub-mensagem" class="text-sm sm:text-base font-bold text-slate-900 leading-snug">
+                            Esta máquina precisa ser lubrificada hoje antes da operação.
+                        </p>
+                    </div>
+                    <div id="alerta-lub-resumo" class="text-xs font-semibold text-amber-900 bg-amber-100/80 border border-amber-200 rounded-xl px-3 py-1.5 flex items-center gap-1.5">
+                        <i class="fa-solid fa-calendar-check text-amber-700 shrink-0"></i>
+                        <span id="alerta-lub-resumo-texto">Programação de lubrificação ativa</span>
+                    </div>
+                </div>
+
+                <div id="alerta-lub-observacao-wrap" class="hidden bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-left">
+                    <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1 flex items-center gap-1.5">
+                        <i class="fa-solid fa-wrench text-orange-600"></i> Pontos / Instruções de Lubrificação
+                    </div>
+                    <p id="alerta-lub-observacao" class="text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed whitespace-pre-line"></p>
+                </div>
+            </div>
+
+            <div class="p-4 sm:p-5 bg-slate-50 border-t border-slate-200 shrink-0">
+                <button type="button" id="btn-prosseguir-alerta-lubrificacao" onclick="prosseguirAposAlertaLubrificacao()" class="w-full btn-industrial bg-orange-600 hover:bg-orange-700 active:scale-[0.98] text-white font-extrabold text-base py-4 px-5 rounded-2xl shadow-lg flex items-center justify-center gap-2.5 transition cursor-pointer">
+                    <i class="fa-solid fa-clipboard-check text-lg"></i>
+                    <span>Prosseguir com a Checklist</span>
+                    <i class="fa-solid fa-arrow-right"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- ==================== MODAL DE SOS / CONSERTO IMEDIATO ==================== -->
     <div id="modal-sos" class="fixed inset-0 bg-black/80  z-50 hidden flex items-center justify-center p-4">
         <div class="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl border-4 border-red-600 flex flex-col justify-between max-h-[90vh] overflow-y-auto">
@@ -2051,7 +2111,8 @@
             horimetro_erro: null,
             operador: '',
             horimetro: '', // Sempre começa zerado / limpo para digitação
-            observacao_texto: ''
+            observacao_texto: '',
+            alerta_lubrificacao_confirmado_para: null
         };
         let observacoesList = [];
         let itemObsAberto = {};
@@ -2275,6 +2336,9 @@
                     return;
                 }
                 formData.horimetro_erro = null;
+                if (verificarEAbrirAlertaLubrificacaoAntesChecklist()) {
+                    return;
+                }
                 goToStep(0);
             }
             else if (currentStepIndex >= 0 && currentStepIndex < itemsAtuais.length - 1) {
@@ -2555,7 +2619,23 @@
             formData.ultimo_horimetro_data = infoLocal.data || null;
             formData.horimetro = '';
             formData.horimetro_erro = null;
+            formData.alerta_lubrificacao_confirmado_para = null;
             renderCurrentStep();
+
+            // Atualiza configuração de lubrificação desta máquina em tempo real (payload mínimo)
+            if (db && navigator.onLine && maqId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(maqId))) {
+                db.from('maquina_especificacoes')
+                    .select('id, maquina_id, categoria, item_nome, especificacao, created_at')
+                    .eq('maquina_id', maqId)
+                    .eq('categoria', 'config_lubrificacao')
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                    .then(({ data: lubRows }) => {
+                        if (!Array.isArray(lubRows)) return;
+                        sincronizarSpecLubrificacaoEmMemoria(maqNome, maqId, lubRows);
+                    })
+                    .catch(() => {});
+            }
 
             // Consulta assíncrona ao último checklist positivo no banco para garantir precisão em tempo real
             if (db && navigator.onLine && maqNome) {
@@ -4416,7 +4496,8 @@ DIRETRIZES OBRIGATÓRIAS:
                 horimetro_erro: null,
                 operador: '',
                 horimetro: '',
-                observacao_texto: ''
+                observacao_texto: '',
+                alerta_lubrificacao_confirmado_para: null
             };
             observacoesList = [];
             itemObsAberto = {};
@@ -10588,6 +10669,9 @@ DIRETRIZES OBRIGATÓRIAS:
                             </div>
                         </div>
 
+                        <!-- Seção Programação e Alerta de Lubrificação -->
+                        ${renderBlocoConfigLubrificacaoPerfil(m)}
+
                         <!-- Seção Cadastro de Filtros -->
                         <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
                             <div class="flex justify-between items-center">
@@ -12262,6 +12346,666 @@ DIRETRIZES OBRIGATÓRIAS:
 
             alert("Especificações de lubrificantes salvas com sucesso!");
             renderSubAbaPerfil();
+        }
+
+        // ==================== ALERTA & PERIODICIDADE DE LUBRIFICAÇÃO POR MÁQUINA ====================
+        const DIAS_SEMANA_LUB = [
+            { valor: 0, curto: 'Dom', nome: 'Domingo' },
+            { valor: 1, curto: 'Seg', nome: 'Segunda-feira' },
+            { valor: 2, curto: 'Ter', nome: 'Terça-feira' },
+            { valor: 3, curto: 'Qua', nome: 'Quarta-feira' },
+            { valor: 4, curto: 'Qui', nome: 'Quinta-feira' },
+            { valor: 5, curto: 'Sex', nome: 'Sexta-feira' },
+            { valor: 6, curto: 'Sáb', nome: 'Sábado' }
+        ];
+
+        function obterDataLocalISO(d = new Date()) {
+            const ano = d.getFullYear();
+            const mes = String(d.getMonth() + 1).padStart(2, '0');
+            const dia = String(d.getDate()).padStart(2, '0');
+            return `${ano}-${mes}-${dia}`;
+        }
+
+        function parseDataLocalISO(str) {
+            if (!str || typeof str !== 'string') return null;
+            const m = str.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (!m) return null;
+            const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+            return Number.isNaN(d.getTime()) ? null : d;
+        }
+
+        function formatarDataCurtaBR(d) {
+            const dia = String(d.getDate()).padStart(2, '0');
+            const mes = String(d.getMonth() + 1).padStart(2, '0');
+            return `${dia}/${mes}`;
+        }
+
+        function normalizarConfigLubrificacao(raw) {
+            const src = (raw && typeof raw === 'object') ? raw : {};
+            const periodicidadesValidas = ['semanal', 'quinzenal', 'diaria', 'intervalo_tempo', 'mensal'];
+            const unidadesValidas = ['dias', 'semanas', 'meses'];
+            const periodicidade = periodicidadesValidas.includes(src.periodicidade) ? src.periodicidade : 'semanal';
+            let intervaloUnidade = unidadesValidas.includes(src.intervalo_unidade) ? src.intervalo_unidade : 'semanas';
+            let intervaloValor = Math.max(1, parseInt(src.intervalo_valor, 10) || 1);
+            const diasSemana = Array.isArray(src.dias_semana)
+                ? [...new Set(src.dias_semana.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort((a, b) => a - b)
+                : [];
+            const dataBase = (typeof src.data_base === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.data_base.trim()))
+                ? src.data_base.trim()
+                : obterDataLocalISO();
+
+            return {
+                ativo: Boolean(src.ativo),
+                periodicidade,
+                intervalo_valor: intervaloValor,
+                intervalo_unidade: intervaloUnidade,
+                dias_semana: diasSemana,
+                data_base: dataBase,
+                observacao: String(src.observacao || '').trim(),
+                atualizado_em: src.atualizado_em || null
+            };
+        }
+
+        function getConfigLubrificacaoMaquina(m) {
+            const padrao = normalizarConfigLubrificacao({
+                ativo: false,
+                periodicidade: 'semanal',
+                intervalo_valor: 1,
+                intervalo_unidade: 'semanas',
+                dias_semana: [1, 4],
+                data_base: obterDataLocalISO(),
+                observacao: ''
+            });
+            if (!m) return padrao;
+
+            if (Array.isArray(m.maquina_especificacoes)) {
+                const registros = m.maquina_especificacoes
+                    .filter(s => s && s.categoria === 'config_lubrificacao' && s.especificacao)
+                    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+                if (registros.length > 0) {
+                    try {
+                        const parsed = typeof registros[0].especificacao === 'string'
+                            ? JSON.parse(registros[0].especificacao)
+                            : registros[0].especificacao;
+                        if (parsed && typeof parsed === 'object') {
+                            return normalizarConfigLubrificacao(parsed);
+                        }
+                    } catch (_) {}
+                }
+            }
+
+            if (m.codigo) {
+                try {
+                    const localRaw = localStorage.getItem('jp_lubrificacao_config_' + m.codigo);
+                    if (localRaw) {
+                        return normalizarConfigLubrificacao(JSON.parse(localRaw));
+                    }
+                } catch (_) {}
+            }
+
+            return padrao;
+        }
+
+        function sincronizarSpecLubrificacaoEmMemoria(maqCodigo, maqId, lubRows) {
+            const aplicar = (lista) => {
+                if (!Array.isArray(lista)) return;
+                const alvo = lista.find(item =>
+                    (maqId && String(item.id) === String(maqId)) ||
+                    (maqCodigo && (item.codigo === maqCodigo || item.nome === maqCodigo))
+                );
+                if (!alvo) return;
+                const outras = Array.isArray(alvo.maquina_especificacoes)
+                    ? alvo.maquina_especificacoes.filter(s => s && s.categoria !== 'config_lubrificacao')
+                    : [];
+                alvo.maquina_especificacoes = [...outras, ...(lubRows || [])];
+            };
+            aplicar(frotaTotal);
+            if (typeof cacheGestor !== 'undefined') aplicar(cacheGestor.maquinas);
+            if (equipamentoSelecionado && ((maqId && String(equipamentoSelecionado.id) === String(maqId)) || (maqCodigo && equipamentoSelecionado.codigo === maqCodigo))) {
+                const outras = Array.isArray(equipamentoSelecionado.maquina_especificacoes)
+                    ? equipamentoSelecionado.maquina_especificacoes.filter(s => s && s.categoria !== 'config_lubrificacao')
+                    : [];
+                equipamentoSelecionado.maquina_especificacoes = [...outras, ...(lubRows || [])];
+            }
+            if (maqCodigo && Array.isArray(lubRows) && lubRows.length > 0 && lubRows[0].especificacao) {
+                try {
+                    localStorage.setItem('jp_lubrificacao_config_' + maqCodigo, typeof lubRows[0].especificacao === 'string' ? lubRows[0].especificacao : JSON.stringify(lubRows[0].especificacao));
+                } catch (_) {}
+            }
+        }
+
+        function verificarDataEhDiaLubrificacao(cfgRaw, dataAlvo) {
+            const cfg = normalizarConfigLubrificacao(cfgRaw);
+            if (!cfg.ativo) return false;
+
+            const alvo = new Date(dataAlvo.getFullYear(), dataAlvo.getMonth(), dataAlvo.getDate(), 0, 0, 0, 0);
+            const base = parseDataLocalISO(cfg.data_base) || alvo;
+            const diffDias = Math.round((alvo.getTime() - base.getTime()) / 86400000);
+            const diaSemana = alvo.getDay();
+
+            if (cfg.periodicidade === 'diaria') {
+                return cfg.dias_semana.length > 0 ? cfg.dias_semana.includes(diaSemana) : true;
+            }
+
+            if (cfg.periodicidade === 'semanal' || cfg.periodicidade === 'quinzenal') {
+                const intervaloSem = cfg.intervalo_unidade === 'semanas'
+                    ? cfg.intervalo_valor
+                    : (cfg.periodicidade === 'quinzenal' ? 2 : 1);
+                const diasAlvo = cfg.dias_semana.length > 0 ? cfg.dias_semana : [base.getDay()];
+                if (!diasAlvo.includes(diaSemana)) return false;
+                if (intervaloSem <= 1) return true;
+
+                const inicioSemBase = new Date(base.getFullYear(), base.getMonth(), base.getDate() - base.getDay(), 0, 0, 0, 0);
+                const inicioSemAlvo = new Date(alvo.getFullYear(), alvo.getMonth(), alvo.getDate() - alvo.getDay(), 0, 0, 0, 0);
+                const diffSemanas = Math.round((inicioSemAlvo.getTime() - inicioSemBase.getTime()) / (7 * 86400000));
+                return diffSemanas >= 0 && (diffSemanas % intervaloSem === 0);
+            }
+
+            if (cfg.periodicidade === 'mensal' || cfg.intervalo_unidade === 'meses') {
+                if (diffDias < 0) return false;
+                if (cfg.intervalo_unidade === 'dias') {
+                    return diffDias % cfg.intervalo_valor === 0;
+                }
+                const mesesDiff = (alvo.getFullYear() - base.getFullYear()) * 12 + (alvo.getMonth() - base.getMonth());
+                if (mesesDiff < 0 || mesesDiff % cfg.intervalo_valor !== 0) return false;
+                const ultimoDiaMes = new Date(alvo.getFullYear(), alvo.getMonth() + 1, 0).getDate();
+                const diaEsperado = Math.min(base.getDate(), ultimoDiaMes);
+                return alvo.getDate() === diaEsperado;
+            }
+
+            // Modo intervalo_tempo (dias ou semanas)
+            if (cfg.intervalo_unidade === 'semanas') {
+                if (cfg.dias_semana.length > 0) {
+                    if (!cfg.dias_semana.includes(diaSemana)) return false;
+                    const inicioSemBase = new Date(base.getFullYear(), base.getMonth(), base.getDate() - base.getDay(), 0, 0, 0, 0);
+                    const inicioSemAlvo = new Date(alvo.getFullYear(), alvo.getMonth(), alvo.getDate() - alvo.getDay(), 0, 0, 0, 0);
+                    const diffSemanas = Math.round((inicioSemAlvo.getTime() - inicioSemBase.getTime()) / (7 * 86400000));
+                    return diffSemanas >= 0 && (diffSemanas % cfg.intervalo_valor === 0);
+                }
+                return diffDias >= 0 && (diffDias % (cfg.intervalo_valor * 7) === 0);
+            }
+
+            // Padrão: a cada X dias a partir da data_base (se houver dias da semana filtrados no intervalo_tempo em dias, usa o intervalo exato de X dias)
+            return diffDias >= 0 && (diffDias % cfg.intervalo_valor === 0);
+        }
+
+        function descreverRegraLubrificacao(cfgRaw) {
+            const cfg = normalizarConfigLubrificacao(cfgRaw);
+            if (!cfg.ativo) return 'Alerta desativado para esta máquina';
+            const nomesDias = cfg.dias_semana.map(d => DIAS_SEMANA_LUB[d]?.curto).filter(Boolean);
+            const sufixoDias = nomesDias.length > 0 ? ` (${nomesDias.join(', ')})` : '';
+            const unLabel = cfg.intervalo_unidade === 'dias'
+                ? (cfg.intervalo_valor === 1 ? 'dia' : 'dias')
+                : cfg.intervalo_unidade === 'semanas'
+                    ? (cfg.intervalo_valor === 1 ? 'semana' : 'semanas')
+                    : (cfg.intervalo_valor === 1 ? 'mês' : 'meses');
+
+            if (cfg.periodicidade === 'diaria') {
+                return nomesDias.length > 0 ? `Diária nos dias${sufixoDias}` : 'Todos os dias (Diária)';
+            }
+            if (cfg.periodicidade === 'semanal') {
+                return cfg.intervalo_valor === 1
+                    ? `Toda semana${sufixoDias}`
+                    : `A cada ${cfg.intervalo_valor} semanas${sufixoDias}`;
+            }
+            if (cfg.periodicidade === 'quinzenal') {
+                return `Quinzenal — a cada ${cfg.intervalo_valor} semanas${sufixoDias}`;
+            }
+            if (cfg.periodicidade === 'mensal') {
+                const base = parseDataLocalISO(cfg.data_base);
+                const diaMes = base ? base.getDate() : new Date().getDate();
+                return `A cada ${cfg.intervalo_valor} ${unLabel} (dia ${String(diaMes).padStart(2, '0')})`;
+            }
+            return `A cada ${cfg.intervalo_valor} ${unLabel}${cfg.intervalo_unidade === 'semanas' ? sufixoDias : ''}`;
+        }
+
+        function avaliarDiaLubrificacaoConfig(cfgRaw, dataRef = new Date()) {
+            const cfg = normalizarConfigLubrificacao(cfgRaw);
+            const hoje = new Date(dataRef.getFullYear(), dataRef.getMonth(), dataRef.getDate(), 0, 0, 0, 0);
+            const precisaLubrificar = verificarDataEhDiaLubrificacao(cfg, hoje);
+            const proximasDatas = [];
+
+            if (cfg.ativo) {
+                for (let offset = 0; offset <= 90 && proximasDatas.length < 4; offset++) {
+                    const dt = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() + offset, 0, 0, 0, 0);
+                    if (verificarDataEhDiaLubrificacao(cfg, dt)) {
+                        proximasDatas.push({
+                            offset,
+                            data: dt,
+                            label: offset === 0
+                                ? `Hoje (${formatarDataCurtaBR(dt)})`
+                                : `${DIAS_SEMANA_LUB[dt.getDay()].curto} (${formatarDataCurtaBR(dt)})`
+                        });
+                    }
+                }
+            }
+
+            return {
+                ativo: cfg.ativo,
+                precisaLubrificar,
+                config: cfg,
+                resumoRegra: descreverRegraLubrificacao(cfg),
+                proximasDatas
+            };
+        }
+
+        function avaliarDiaLubrificacaoMaquina(m, dataRef = new Date()) {
+            return avaliarDiaLubrificacaoConfig(getConfigLubrificacaoMaquina(m), dataRef);
+        }
+
+        function renderBlocoConfigLubrificacaoPerfil(m) {
+            const evalAtual = avaliarDiaLubrificacaoMaquina(m);
+            const cfg = evalAtual.config;
+            const usaDiasSemana = cfg.periodicidade === 'semanal' || cfg.periodicidade === 'quinzenal' || cfg.periodicidade === 'diaria' || (cfg.periodicidade === 'intervalo_tempo' && cfg.intervalo_unidade === 'semanas');
+
+            return `
+                <div class="bg-amber-50/60 p-4 rounded-xl border border-amber-300/80 space-y-3">
+                    <div class="flex flex-wrap justify-between items-center gap-2">
+                        <h4 class="font-bold text-sm text-slate-900 flex items-center gap-2">
+                            <i class="fa-solid fa-bell text-amber-600"></i> Alerta & Periodicidade de Lubrificação
+                        </h4>
+                        <span id="lub-badge-status" class="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
+                            !cfg.ativo
+                                ? 'bg-slate-200/80 text-slate-600 border-slate-300'
+                                : evalAtual.precisaLubrificar
+                                    ? 'bg-orange-600 text-white border-orange-700 shadow-xs'
+                                    : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        }">
+                            ${!cfg.ativo ? 'Alerta Desativado' : (evalAtual.precisaLubrificar ? 'Hoje é Dia de Lubrificação' : 'Alerta Ativo')}
+                        </span>
+                    </div>
+
+                    <p class="text-slate-600 text-[11px] leading-snug">
+                        Configure a periodicidade, o intervalo de tempo e os dias da semana desta máquina. No dia programado, qualquer operador receberá um aviso obrigatório antes de iniciar a checklist.
+                    </p>
+
+                    <label class="flex items-center justify-between gap-3 bg-white px-3.5 py-2.5 rounded-xl border border-amber-200 cursor-pointer select-none shadow-2xs">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-sm shrink-0">
+                                <i class="fa-solid fa-droplet"></i>
+                            </span>
+                            <div>
+                                <div class="text-xs font-bold text-slate-900">Ativar alerta de lubrificação nesta máquina</div>
+                                <div class="text-[10px] text-slate-500">Exibe aviso automático pré-checklist no dia programado</div>
+                            </div>
+                        </div>
+                        <input type="checkbox" id="lub-ativo" ${cfg.ativo ? 'checked' : ''} onchange="atualizarPreviewLubrificacaoPerfil()" class="w-5 h-5 accent-orange-600 cursor-pointer shrink-0">
+                    </label>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label class="block text-[10px] uppercase font-bold text-slate-600 mb-1">Periodicidade</label>
+                            <select id="lub-periodicidade" onchange="aoMudarPeriodicidadeLubrificacao()" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold text-xs focus:border-orange-500 focus:outline-none">
+                                <option value="semanal" ${cfg.periodicidade === 'semanal' ? 'selected' : ''}>Semanal (Dias da Semana)</option>
+                                <option value="quinzenal" ${cfg.periodicidade === 'quinzenal' ? 'selected' : ''}>Quinzenal (A cada 2 semanas)</option>
+                                <option value="diaria" ${cfg.periodicidade === 'diaria' ? 'selected' : ''}>Diária (Todos os dias)</option>
+                                <option value="intervalo_tempo" ${cfg.periodicidade === 'intervalo_tempo' ? 'selected' : ''}>Intervalo Personalizado</option>
+                                <option value="mensal" ${cfg.periodicidade === 'mensal' ? 'selected' : ''}>Mensal</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-[10px] uppercase font-bold text-slate-600 mb-1">Intervalo de Tempo</label>
+                            <div class="flex items-center gap-1.5">
+                                <input type="number" id="lub-intervalo-valor" min="1" max="365" value="${cfg.intervalo_valor}" oninput="atualizarPreviewLubrificacaoPerfil()" class="w-20 bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-mono-num font-bold text-xs text-center focus:border-orange-500 focus:outline-none">
+                                <select id="lub-intervalo-unidade" onchange="atualizarPreviewLubrificacaoPerfil()" class="flex-1 bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold text-xs focus:border-orange-500 focus:outline-none">
+                                    <option value="dias" ${cfg.intervalo_unidade === 'dias' ? 'selected' : ''}>Dia(s)</option>
+                                    <option value="semanas" ${cfg.intervalo_unidade === 'semanas' ? 'selected' : ''}>Semana(s)</option>
+                                    <option value="meses" ${cfg.intervalo_unidade === 'meses' ? 'selected' : ''}>Mês(es)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-[10px] uppercase font-bold text-slate-600">Data Base / Última</label>
+                                <button type="button" onclick="definirDataBaseLubHoje()" class="text-[10px] font-bold text-orange-700 hover:underline cursor-pointer">Usar Hoje</button>
+                            </div>
+                            <input type="date" id="lub-data-base" value="${cfg.data_base}" onchange="atualizarPreviewLubrificacaoPerfil()" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-mono-num font-semibold text-xs focus:border-orange-500 focus:outline-none">
+                        </div>
+                    </div>
+
+                    <div id="lub-dias-semana-wrap" class="bg-white p-3 rounded-xl border border-slate-200 space-y-2 ${usaDiasSemana ? '' : 'opacity-65'}">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-[10px] uppercase font-bold text-slate-600">
+                                Dias da Semana para Lubrificação
+                            </span>
+                            <div class="flex items-center gap-1.5 text-[10px]">
+                                <button type="button" onclick="aplicarAtalhoDiasLub([1,2,3,4,5])" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Seg–Sex</button>
+                                <button type="button" onclick="aplicarAtalhoDiasLub([1,2,3,4,5,6])" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Seg–Sáb</button>
+                                <button type="button" onclick="aplicarAtalhoDiasLub([])" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 font-bold cursor-pointer">Limpar</button>
+                            </div>
+                        </div>
+                        <div id="lub-dias-botoes" class="grid grid-cols-7 gap-1.5">
+                            ${DIAS_SEMANA_LUB.map(d => {
+                                const marcado = cfg.dias_semana.includes(d.valor);
+                                return `
+                                    <button type="button" data-dia-lub="${d.valor}" data-ativo="${marcado ? '1' : '0'}" onclick="toggleDiaSemanaLubrificacao(${d.valor})" class="py-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                        marcado
+                                            ? 'bg-orange-600 text-white border-orange-700 shadow-xs'
+                                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-orange-300'
+                                    }">
+                                        ${d.curto}
+                                    </button>
+                                `;
+                            }).join('')}
+                        </div>
+                        <p id="lub-dias-hint" class="text-[10px] text-slate-500">
+                            ${usaDiasSemana
+                                ? 'Selecione os dias exatos da semana em que o alerta deve aparecer para os operadores.'
+                                : 'No modo de intervalo em dias/meses, o cálculo segue a Data Base + Intervalo de Tempo.'}
+                        </p>
+                    </div>
+
+                    <div>
+                        <label class="block text-[10px] uppercase font-bold text-slate-600 mb-1">Instruções / Pontos de Lubrificação (Opcional — exibido no alerta)</label>
+                        <input type="text" id="lub-observacao" value="${escaparHTML(cfg.observacao)}" oninput="atualizarPreviewLubrificacaoPerfil()" placeholder="Ex: Engraxar pinos da garra, articulações do braço e corrente da torre" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-medium text-xs focus:border-orange-500 focus:outline-none">
+                    </div>
+
+                    <div id="lub-preview-box" class="p-3 rounded-xl border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                        !cfg.ativo
+                            ? 'bg-slate-100 border-slate-200 text-slate-600'
+                            : evalAtual.precisaLubrificar
+                                ? 'bg-orange-100/80 border-orange-300 text-orange-950'
+                                : 'bg-white border-amber-200 text-slate-700'
+                    }">
+                        <div class="space-y-0.5">
+                            <div class="font-bold">
+                                <i class="fa-solid ${!cfg.ativo ? 'fa-bell-slash text-slate-400' : (evalAtual.precisaLubrificar ? 'fa-triangle-exclamation text-orange-600' : 'fa-calendar-check text-emerald-600')} mr-1"></i>
+                                ${escaparHTML(evalAtual.resumoRegra)}
+                            </div>
+                            <div class="text-[10px] opacity-85">
+                                ${cfg.ativo && evalAtual.proximasDatas.length > 0
+                                    ? 'Próximos alertas: <strong>' + evalAtual.proximasDatas.map(x => x.label).join(' • ') + '</strong>'
+                                    : (cfg.ativo ? 'Configure o intervalo ou selecione pelo menos 1 dia da semana.' : 'Ative o alerta acima para avisar os operadores automaticamente.')}
+                            </div>
+                        </div>
+                        <button type="button" id="btn-salvar-lubrificacao-perfil" onclick="salvarConfigLubrificacaoPerfil()" class="btn-industrial px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-xs transition flex items-center justify-center gap-1.5 shadow-sm shrink-0 cursor-pointer">
+                            <i class="fa-solid fa-floppy-disk"></i> Salvar Lubrificação
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function lerFormularioLubrificacaoPerfil() {
+            const ativo = Boolean(document.getElementById('lub-ativo')?.checked);
+            const periodicidade = document.getElementById('lub-periodicidade')?.value || 'semanal';
+            const intervaloValor = Math.max(1, parseInt(document.getElementById('lub-intervalo-valor')?.value, 10) || 1);
+            const intervaloUnidade = document.getElementById('lub-intervalo-unidade')?.value || 'semanas';
+            const dataBase = document.getElementById('lub-data-base')?.value || obterDataLocalISO();
+            const observacao = document.getElementById('lub-observacao')?.value?.trim() || '';
+            const diasSemana = Array.from(document.querySelectorAll('#lub-dias-botoes button[data-dia-lub][data-ativo="1"]'))
+                .map(btn => Number(btn.getAttribute('data-dia-lub')))
+                .filter(n => Number.isInteger(n) && n >= 0 && n <= 6)
+                .sort((a, b) => a - b);
+
+            return normalizarConfigLubrificacao({
+                ativo,
+                periodicidade,
+                intervalo_valor: intervaloValor,
+                intervalo_unidade: intervaloUnidade,
+                dias_semana: diasSemana,
+                data_base: dataBase,
+                observacao
+            });
+        }
+
+        function aoMudarPeriodicidadeLubrificacao() {
+            const per = document.getElementById('lub-periodicidade')?.value || 'semanal';
+            const inpVal = document.getElementById('lub-intervalo-valor');
+            const selUn = document.getElementById('lub-intervalo-unidade');
+            if (per === 'diaria') {
+                if (inpVal) inpVal.value = 1;
+                if (selUn) selUn.value = 'dias';
+            } else if (per === 'semanal') {
+                if (inpVal) inpVal.value = 1;
+                if (selUn) selUn.value = 'semanas';
+            } else if (per === 'quinzenal') {
+                if (inpVal) inpVal.value = 2;
+                if (selUn) selUn.value = 'semanas';
+            } else if (per === 'mensal') {
+                if (inpVal) inpVal.value = 1;
+                if (selUn) selUn.value = 'meses';
+            } else if (per === 'intervalo_tempo') {
+                if (selUn && selUn.value === 'semanas') selUn.value = 'dias';
+                if (inpVal && Number(inpVal.value) < 1) inpVal.value = 3;
+            }
+            atualizarPreviewLubrificacaoPerfil();
+        }
+
+        function toggleDiaSemanaLubrificacao(diaNum) {
+            const btn = document.querySelector(`#lub-dias-botoes button[data-dia-lub="${diaNum}"]`);
+            if (!btn) return;
+            const estavaAtivo = btn.getAttribute('data-ativo') === '1';
+            btn.setAttribute('data-ativo', estavaAtivo ? '0' : '1');
+            btn.className = `py-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                !estavaAtivo
+                    ? 'bg-orange-600 text-white border-orange-700 shadow-xs'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-orange-300'
+            }`;
+            atualizarPreviewLubrificacaoPerfil();
+        }
+
+        function aplicarAtalhoDiasLub(diasArr) {
+            const set = new Set(diasArr);
+            document.querySelectorAll('#lub-dias-botoes button[data-dia-lub]').forEach(btn => {
+                const d = Number(btn.getAttribute('data-dia-lub'));
+                const ativo = set.has(d);
+                btn.setAttribute('data-ativo', ativo ? '1' : '0');
+                btn.className = `py-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                    ativo
+                        ? 'bg-orange-600 text-white border-orange-700 shadow-xs'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-orange-300'
+                }`;
+            });
+            atualizarPreviewLubrificacaoPerfil();
+        }
+
+        function definirDataBaseLubHoje() {
+            const inp = document.getElementById('lub-data-base');
+            if (inp) inp.value = obterDataLocalISO();
+            atualizarPreviewLubrificacaoPerfil();
+        }
+
+        function atualizarPreviewLubrificacaoPerfil() {
+            const cfg = lerFormularioLubrificacaoPerfil();
+            const evalRes = avaliarDiaLubrificacaoConfig(cfg);
+            const usaDiasSemana = cfg.periodicidade === 'semanal' || cfg.periodicidade === 'quinzenal' || cfg.periodicidade === 'diaria' || (cfg.periodicidade === 'intervalo_tempo' && cfg.intervalo_unidade === 'semanas');
+
+            const wrapDias = document.getElementById('lub-dias-semana-wrap');
+            const hintDias = document.getElementById('lub-dias-hint');
+            if (wrapDias) wrapDias.classList.toggle('opacity-65', !usaDiasSemana);
+            if (hintDias) {
+                hintDias.textContent = usaDiasSemana
+                    ? 'Selecione os dias exatos da semana em que o alerta deve aparecer para os operadores.'
+                    : 'No modo de intervalo em dias/meses, o cálculo segue a Data Base + Intervalo de Tempo.';
+            }
+
+            const badge = document.getElementById('lub-badge-status');
+            if (badge) {
+                badge.className = `text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
+                    !cfg.ativo
+                        ? 'bg-slate-200/80 text-slate-600 border-slate-300'
+                        : evalRes.precisaLubrificar
+                            ? 'bg-orange-600 text-white border-orange-700 shadow-xs'
+                            : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                }`;
+                badge.textContent = !cfg.ativo
+                    ? 'Alerta Desativado'
+                    : (evalRes.precisaLubrificar ? 'Hoje é Dia de Lubrificação' : 'Alerta Ativo');
+            }
+
+            const box = document.getElementById('lub-preview-box');
+            if (box) {
+                box.className = `p-3 rounded-xl border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                    !cfg.ativo
+                        ? 'bg-slate-100 border-slate-200 text-slate-600'
+                        : evalRes.precisaLubrificar
+                            ? 'bg-orange-100/80 border-orange-300 text-orange-950'
+                            : 'bg-white border-amber-200 text-slate-700'
+                }`;
+                const infoDiv = box.querySelector('div');
+                if (infoDiv) {
+                    infoDiv.innerHTML = `
+                        <div class="font-bold">
+                            <i class="fa-solid ${!cfg.ativo ? 'fa-bell-slash text-slate-400' : (evalRes.precisaLubrificar ? 'fa-triangle-exclamation text-orange-600' : 'fa-calendar-check text-emerald-600')} mr-1"></i>
+                            ${escaparHTML(evalRes.resumoRegra)}
+                        </div>
+                        <div class="text-[10px] opacity-85">
+                            ${cfg.ativo && evalRes.proximasDatas.length > 0
+                                ? 'Próximos alertas: <strong>' + evalRes.proximasDatas.map(x => x.label).join(' • ') + '</strong>'
+                                : (cfg.ativo ? 'Configure o intervalo ou selecione pelo menos 1 dia da semana.' : 'Ative o alerta acima para avisar os operadores automaticamente.')}
+                        </div>
+                    `;
+                }
+            }
+        }
+
+        async function salvarConfigLubrificacaoPerfil() {
+            const m = equipamentoSelecionado;
+            if (!m) return;
+
+            const cfg = lerFormularioLubrificacaoPerfil();
+            if (cfg.ativo && (cfg.periodicidade === 'semanal' || cfg.periodicidade === 'quinzenal') && cfg.dias_semana.length === 0) {
+                alert('Selecione pelo menos 1 dia da semana para o alerta de lubrificação.');
+                return;
+            }
+            cfg.atualizado_em = new Date().toISOString();
+
+            const btn = document.getElementById('btn-salvar-lubrificacao-perfil');
+            const htmlOrig = btn ? btn.innerHTML : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Salvando...';
+            }
+
+            try {
+                const jsonStr = JSON.stringify(cfg);
+                try {
+                    localStorage.setItem('jp_lubrificacao_config_' + m.codigo, jsonStr);
+                } catch (_) {}
+
+                const maquinaId = await obterIdRealMaquina(m);
+                let registroSalvo = {
+                    maquina_id: maquinaId || m.id || null,
+                    categoria: 'config_lubrificacao',
+                    item_nome: 'alerta_lubrificacao',
+                    codigo_fabricante: cfg.periodicidade,
+                    especificacao: jsonStr,
+                    quantidade_por_troca: cfg.intervalo_valor,
+                    unidade: cfg.intervalo_unidade,
+                    created_at: cfg.atualizado_em
+                };
+
+                if (db && maquinaId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(maquinaId))) {
+                    const { error: errDel } = await db
+                        .from('maquina_especificacoes')
+                        .delete()
+                        .eq('maquina_id', maquinaId)
+                        .eq('categoria', 'config_lubrificacao');
+                    if (errDel) throw errDel;
+
+                    const { data: insData, error: errIns } = await db
+                        .from('maquina_especificacoes')
+                        .insert([{
+                            maquina_id: maquinaId,
+                            categoria: 'config_lubrificacao',
+                            item_nome: 'alerta_lubrificacao',
+                            codigo_fabricante: cfg.periodicidade,
+                            especificacao: jsonStr,
+                            quantidade_por_troca: cfg.intervalo_valor,
+                            unidade: cfg.intervalo_unidade
+                        }])
+                        .select();
+                    if (errIns) throw errIns;
+                    if (insData && insData[0]) registroSalvo = insData[0];
+                }
+
+                sincronizarSpecLubrificacaoEmMemoria(m.codigo, maquinaId || m.id, [registroSalvo]);
+                alert(`Configuração de lubrificação salva para ${m.codigo}!`);
+                renderSubAbaPerfil();
+            } catch (err) {
+                console.error('Erro ao salvar alerta de lubrificação:', err);
+                alert('Salvo localmente, mas houve erro ao sincronizar com o banco: ' + (err?.message || 'verifique a conexão.'));
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = htmlOrig || '<i class="fa-solid fa-floppy-disk"></i> Salvar Lubrificação';
+                }
+            }
+        }
+
+        function verificarEAbrirAlertaLubrificacaoAntesChecklist() {
+            const lista = obterListaFrotaAtivaHorimetro();
+            const maq = lista.find(m =>
+                (formData.maquina_id && String(m.id) === String(formData.maquina_id)) ||
+                (formData.empilhadeira && (m.codigo === formData.empilhadeira || m.nome === formData.empilhadeira))
+            );
+            if (!maq) return false;
+            if (formData.alerta_lubrificacao_confirmado_para === maq.codigo) return false;
+
+            const evalLub = avaliarDiaLubrificacaoMaquina(maq);
+            if (!evalLub.precisaLubrificar) return false;
+
+            const modal = document.getElementById('modal-alerta-lubrificacao');
+            if (!modal) return false;
+
+            const elNome = document.getElementById('alerta-lub-maquina-nome');
+            const elModelo = document.getElementById('alerta-lub-maquina-modelo');
+            const elMsg = document.getElementById('alerta-lub-mensagem');
+            const elResumo = document.getElementById('alerta-lub-resumo-texto');
+            const elObsWrap = document.getElementById('alerta-lub-observacao-wrap');
+            const elObs = document.getElementById('alerta-lub-observacao');
+            const elFoto = document.getElementById('alerta-lub-foto');
+            const elFallback = document.getElementById('alerta-lub-icone-fallback');
+
+            const nomeExibicao = maq.codigo || maq.nome || formData.empilhadeira || 'Equipamento';
+            if (elNome) elNome.textContent = nomeExibicao;
+            if (elModelo) elModelo.textContent = maq.modelo || '';
+            if (elMsg) elMsg.textContent = `A máquina ${nomeExibicao} precisa ser lubrificada hoje antes da operação.`;
+            if (elResumo) elResumo.textContent = `Programação: ${evalLub.resumoRegra}`;
+
+            const fotoUrl = maq.foto_url && ehFotoManualValida(maq.foto_url) ? maq.foto_url : '';
+            if (elFoto && elFallback) {
+                if (fotoUrl) {
+                    elFoto.src = fotoUrl;
+                    elFoto.classList.remove('hidden');
+                    elFallback.classList.add('hidden');
+                } else {
+                    elFoto.src = '';
+                    elFoto.classList.add('hidden');
+                    elFallback.classList.remove('hidden');
+                }
+            }
+
+            if (elObsWrap && elObs) {
+                if (evalLub.config.observacao) {
+                    elObs.textContent = evalLub.config.observacao;
+                    elObsWrap.classList.remove('hidden');
+                } else {
+                    elObs.textContent = '';
+                    elObsWrap.classList.add('hidden');
+                }
+            }
+
+            modal.classList.remove('hidden');
+            try {
+                const textoVoz = `Atenção! Hoje é dia de lubrificação. A máquina ${nomeExibicao} precisa ser lubrificada.` +
+                    (evalLub.config.observacao ? ` ${evalLub.config.observacao}` : '');
+                speakText(textoVoz);
+            } catch (_) {}
+            return true;
+        }
+
+        function prosseguirAposAlertaLubrificacao() {
+            const modal = document.getElementById('modal-alerta-lubrificacao');
+            if (modal) modal.classList.add('hidden');
+            try {
+                if (synth && synth.speaking) synth.cancel();
+            } catch (_) {}
+            formData.alerta_lubrificacao_confirmado_para = formData.empilhadeira || '__confirmado__';
+            goToStep(0);
         }
 
         function processarUploadFoto(event) {
