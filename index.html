@@ -1839,12 +1839,21 @@
 
             // Se o objeto já possui checklist_customizado pré-carregado do banco
             if (Array.isArray(m.checklist_customizado) && m.checklist_customizado.length > 0) {
-                m.checklist_customizado.forEach(item => {
-                    if (item.foto_url && !ehFotoManualValida(item.foto_url)) {
-                        item.foto_url = null;
+                const cloned = m.checklist_customizado.map(item => {
+                    const copia = { ...item };
+                    if (copia.foto_url && !ehFotoManualValida(copia.foto_url)) {
+                        copia.foto_url = null;
                     }
+                    return copia;
                 });
-                return m.checklist_customizado;
+                if (Array.isArray(m.maquina_especificacoes)) {
+                    const specsFotos = m.maquina_especificacoes.filter(s => s.categoria === 'componente_foto' && ehFotoManualValida(s.especificacao));
+                    specsFotos.forEach(sf => {
+                        const p = cloned.find(x => x.id === sf.item_nome || (x.title && x.title.toLowerCase().trim() === String(sf.item_nome).toLowerCase().trim()));
+                        if (p && !p.foto_url) p.foto_url = sf.especificacao.trim();
+                    });
+                }
+                return cloned;
             }
 
             // 1. Tenta checklist específico da máquina no cache local
@@ -1914,60 +1923,99 @@
             return baseLista;
         }
 
-        function salvarPerguntasEquipamento(codigo, perguntas) {
-            if (!codigo || !Array.isArray(perguntas)) return;
+        async function salvarPerguntasEquipamento(codigo, perguntas) {
+            if (!codigo || !Array.isArray(perguntas)) return { ok: false };
+            const listaClonada = perguntas.map(p => ({ ...p }));
             try {
-                localStorage.setItem('checklist_custom_maq_' + codigo, JSON.stringify(perguntas));
+                localStorage.setItem('checklist_custom_maq_' + codigo, JSON.stringify(listaClonada));
             } catch (_) {}
 
-            const maq = (typeof cacheGestor !== 'undefined' && cacheGestor.maquinas ? cacheGestor.maquinas.find(m => m.codigo === codigo) : null) ||
-                        (typeof frotaTotal !== 'undefined' ? frotaTotal.find(m => m.codigo === codigo) : null);
-            if (maq) {
-                maq.checklist_customizado = perguntas;
-            }
+            const atualizarRefMaquina = (ref) => {
+                if (!ref) return;
+                ref.checklist_customizado = listaClonada.map(p => ({ ...p }));
+            };
 
-            // Seção no banco de dados para salvar as perguntas e fotos de componentes
+            const maqGestor = (typeof cacheGestor !== 'undefined' && Array.isArray(cacheGestor.maquinas))
+                ? cacheGestor.maquinas.find(m => m.codigo === codigo)
+                : null;
+            const maqFrota = (typeof frotaTotal !== 'undefined' && Array.isArray(frotaTotal))
+                ? frotaTotal.find(m => m.codigo === codigo)
+                : null;
+            const maqSel = (typeof equipamentoSelecionado !== 'undefined' && equipamentoSelecionado && equipamentoSelecionado.codigo === codigo)
+                ? equipamentoSelecionado
+                : null;
+
+            atualizarRefMaquina(maqGestor);
+            if (maqFrota && maqFrota !== maqGestor) atualizarRefMaquina(maqFrota);
+            if (maqSel && maqSel !== maqGestor && maqSel !== maqFrota) atualizarRefMaquina(maqSel);
+
+            const maq = maqGestor || maqFrota || maqSel;
+
+            // Persiste no banco de dados as perguntas e fotos de componentes sem Base64
             if (typeof db !== 'undefined' && db && maq) {
-                (async () => {
-                    try {
-                        let idReal = maq.id;
-                        let isUuid = Boolean(idReal && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idReal)));
-                        if (!isUuid && codigo) {
-                            const { data: dbMaq } = await db.from('maquinas').select('id').eq('codigo', codigo).maybeSingle();
-                            if (dbMaq && dbMaq.id) {
-                                idReal = dbMaq.id;
-                                maq.id = dbMaq.id;
-                                isUuid = true;
-                            }
+                try {
+                    let idReal = maq.id;
+                    let isUuid = Boolean(idReal && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idReal)));
+                    if (!isUuid && codigo) {
+                        const { data: dbMaq } = await db.from('maquinas').select('id').eq('codigo', codigo).maybeSingle();
+                        if (dbMaq && dbMaq.id) {
+                            idReal = dbMaq.id;
+                            maq.id = dbMaq.id;
+                            isUuid = true;
                         }
-                        if (isUuid && idReal) {
-                            const perguntasNuvem = (perguntas || []).map((p) => {
-                                const fotoLimpa = (typeof p?.foto_url === 'string' && p.foto_url.trim().startsWith('data:')) ? null : (p?.foto_url || null);
-                                return { ...p, foto_url: fotoLimpa };
-                            });
-                            try {
-                                await db.from('maquinas').update({ checklist_customizado: perguntasNuvem }).eq('id', idReal);
-                            } catch (_) {}
-
-                            try {
-                                await db.from('maquina_especificacoes').delete().eq('maquina_id', idReal).eq('categoria', 'componente_foto');
-                                const fotosSpecs = perguntasNuvem.filter(p => p.foto_url).map(p => ({
-                                    maquina_id: idReal,
-                                    categoria: 'componente_foto',
-                                    item_nome: p.id || p.title,
-                                    especificacao: p.foto_url,
-                                    codigo_fabricante: p.title || p.icon || 'foto'
-                                }));
-                                if (fotosSpecs.length > 0) {
-                                    await db.from('maquina_especificacoes').insert(fotosSpecs);
-                                }
-                            } catch (_) {}
-                        }
-                    } catch (eDb) {
-                        console.warn("Aviso ao persistir fotos de componentes no Supabase:", eDb);
                     }
-                })();
+                    if (isUuid && idReal) {
+                        const perguntasNuvem = listaClonada.map((p) => {
+                            const fotoLimpa = (typeof p?.foto_url === 'string' && p.foto_url.trim().startsWith('data:')) ? null : (p?.foto_url || null);
+                            return { ...p, foto_url: fotoLimpa };
+                        });
+
+                        const { error: errUpd } = await db
+                            .from('maquinas')
+                            .update({ checklist_customizado: perguntasNuvem, updated_at: new Date().toISOString() })
+                            .eq('id', idReal);
+                        if (errUpd) throw errUpd;
+
+                        const { error: errDel } = await db
+                            .from('maquina_especificacoes')
+                            .delete()
+                            .eq('maquina_id', idReal)
+                            .eq('categoria', 'componente_foto');
+                        if (errDel) throw errDel;
+
+                        const fotosSpecs = perguntasNuvem.filter(p => p.foto_url).map(p => ({
+                            maquina_id: idReal,
+                            categoria: 'componente_foto',
+                            item_nome: p.id || p.title,
+                            especificacao: p.foto_url,
+                            codigo_fabricante: p.title || p.icon || 'foto'
+                        }));
+                        let specsInseridas = [];
+                        if (fotosSpecs.length > 0) {
+                            const { data: insData, error: errIns } = await db
+                                .from('maquina_especificacoes')
+                                .insert(fotosSpecs)
+                                .select();
+                            if (errIns) throw errIns;
+                            specsInseridas = insData || fotosSpecs;
+                        }
+
+                        // Sincroniza maquina_especificacoes em memória
+                        [maqGestor, maqFrota, maqSel].forEach(ref => {
+                            if (!ref) return;
+                            const outrasSpecs = Array.isArray(ref.maquina_especificacoes)
+                                ? ref.maquina_especificacoes.filter(s => s.categoria !== 'componente_foto')
+                                : [];
+                            ref.maquina_especificacoes = [...outrasSpecs, ...specsInseridas];
+                        });
+                    }
+                    return { ok: true };
+                } catch (eDb) {
+                    console.warn("Aviso ao persistir checklist/fotos de componentes no Supabase:", eDb);
+                    return { ok: false, error: eDb };
+                }
             }
+            return { ok: true };
         }
 
         function getChecklistItemsAtuais() {
@@ -10814,13 +10862,170 @@ DIRETRIZES OBRIGATÓRIAS:
         let modoVisualPerguntaAtual = 'icone'; // 'icone' ou 'foto'
         let fotoPerguntaTempFile = null;
 
+        const CATEGORIAS_CHECKLIST_PADRAO = [
+            'Motor e Fluidos',
+            'Sistema Hidráulico',
+            'Freios e Direção',
+            'Rodagem e Pneus',
+            'Elétrica e Sinalização',
+            'Cabine e Segurança',
+            'Estrutura e Garfos',
+            'Veículos e Frota',
+            'Inspeção Geral'
+        ];
+
+        function obterCategoriasCustomLocal() {
+            try {
+                const raw = localStorage.getItem('jp_categorias_checklist_custom');
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed.filter(c => typeof c === 'string' && c.trim()) : [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function salvarCategoriaChecklistCustom(nomeCategoria) {
+            const limpa = String(nomeCategoria || '').trim();
+            if (!limpa) return false;
+            const existentes = obterCategoriasCustomLocal();
+            const jaExistePadrao = CATEGORIAS_CHECKLIST_PADRAO.some(c => c.toLowerCase() === limpa.toLowerCase());
+            const jaExisteCustom = existentes.some(c => c.toLowerCase() === limpa.toLowerCase());
+            if (!jaExistePadrao && !jaExisteCustom) {
+                existentes.push(limpa);
+                try {
+                    localStorage.setItem('jp_categorias_checklist_custom', JSON.stringify(existentes));
+                } catch (_) {}
+            }
+            return true;
+        }
+
+        function obterCategoriasChecklist(m) {
+            const mapa = new Map();
+            const registrar = (nome) => {
+                const v = String(nome || '').trim();
+                if (!v) return;
+                const k = v.toLowerCase();
+                if (!mapa.has(k)) mapa.set(k, v);
+            };
+            CATEGORIAS_CHECKLIST_PADRAO.forEach(registrar);
+            obterCategoriasCustomLocal().forEach(registrar);
+            if (m) {
+                getPerguntasEquipamento(m).forEach(p => registrar(p.secao));
+            }
+            return Array.from(mapa.values());
+        }
+
+        function adicionarNovaCategoriaChecklist() {
+            const m = equipamentoSelecionado;
+            const nome = prompt('Digite o nome da nova categoria / subsistema (ex: Sistema de Garra, Ar Condicionado):');
+            if (nome === null) return;
+            const limpa = nome.trim();
+            if (!limpa) {
+                alert('Informe um nome válido para a categoria.');
+                return;
+            }
+            salvarCategoriaChecklistCustom(limpa);
+
+            const formAberto = document.getElementById('form-edicao-pergunta-chk') &&
+                !document.getElementById('form-edicao-pergunta-chk').classList.contains('hidden');
+            if (formAberto) {
+                const datalist = document.getElementById('lista-secoes-chk');
+                if (datalist && !Array.from(datalist.options).some(o => o.value.toLowerCase() === limpa.toLowerCase())) {
+                    const opt = document.createElement('option');
+                    opt.value = limpa;
+                    datalist.appendChild(opt);
+                }
+                const inputSecao = document.getElementById('edit-pergunta-secao');
+                if (inputSecao) inputSecao.value = limpa;
+            } else if (m) {
+                renderSubAbaChecklist(m);
+            }
+        }
+
+        async function renomearCategoriaChecklist(indiceCat) {
+            const m = equipamentoSelecionado;
+            if (!m) return;
+            const categorias = obterCategoriasChecklist(m);
+            const atual = categorias[indiceCat];
+            if (!atual) return;
+
+            const novoNome = prompt(`Renomear categoria "${atual}" para:`, atual);
+            if (novoNome === null) return;
+            const limpa = novoNome.trim();
+            if (!limpa || limpa.toLowerCase() === atual.toLowerCase()) return;
+
+            const custom = obterCategoriasCustomLocal().filter(c => c.toLowerCase() !== atual.toLowerCase());
+            try { localStorage.setItem('jp_categorias_checklist_custom', JSON.stringify(custom)); } catch (_) {}
+            salvarCategoriaChecklistCustom(limpa);
+
+            const perguntas = getPerguntasEquipamento(m);
+            let alterou = false;
+            perguntas.forEach(p => {
+                if (String(p.secao || '').trim().toLowerCase() === atual.toLowerCase()) {
+                    p.secao = limpa;
+                    alterou = true;
+                }
+            });
+            if (alterou) {
+                await salvarPerguntasEquipamento(m.codigo, perguntas);
+            }
+            renderSubAbaChecklist(m);
+        }
+
+        async function excluirCategoriaChecklist(indiceCat) {
+            const m = equipamentoSelecionado;
+            if (!m) return;
+            const categorias = obterCategoriasChecklist(m);
+            const alvo = categorias[indiceCat];
+            if (!alvo) return;
+
+            const perguntas = getPerguntasEquipamento(m);
+            const qtdUso = perguntas.filter(p => String(p.secao || '').trim().toLowerCase() === alvo.toLowerCase()).length;
+            const msg = qtdUso > 0
+                ? `A categoria "${alvo}" está em ${qtdUso} pergunta(s) desta máquina. Deseja remover esta categoria e mover essas perguntas para "Inspeção Geral"?`
+                : `Deseja remover a categoria personalizada "${alvo}"?`;
+            if (!confirm(msg)) return;
+
+            const custom = obterCategoriasCustomLocal().filter(c => c.toLowerCase() !== alvo.toLowerCase());
+            try { localStorage.setItem('jp_categorias_checklist_custom', JSON.stringify(custom)); } catch (_) {}
+
+            if (qtdUso > 0) {
+                perguntas.forEach(p => {
+                    if (String(p.secao || '').trim().toLowerCase() === alvo.toLowerCase()) {
+                        p.secao = 'Inspeção Geral';
+                    }
+                });
+                await salvarPerguntasEquipamento(m.codigo, perguntas);
+            }
+            renderSubAbaChecklist(m);
+        }
+
+        function abrirModalZoomFotoPergunta(idx) {
+            const m = equipamentoSelecionado;
+            if (!m) return;
+            const perguntas = getPerguntasEquipamento(m);
+            const p = perguntas[idx];
+            if (!p || !p.foto_url) return;
+            abrirModalZoomFoto(p.foto_url, p.title || p.rotulo || 'Foto da Peça / Componente');
+        }
+
         function renderSubAbaChecklist(m) {
             const container = document.getElementById('modal-perfil-conteudo');
             if (!container || !m) return;
             const perguntas = getPerguntasEquipamento(m);
             const tipo = m.tipo || m.tipo_maquina || 'empilhadeira';
-            const isCustomDaMaquina = !!localStorage.getItem('checklist_custom_maq_' + m.codigo);
+            const isCustomDaMaquina = (Array.isArray(m.checklist_customizado) && m.checklist_customizado.length > 0) || !!localStorage.getItem('checklist_custom_maq_' + m.codigo);
             const isCustomDoTipo = !!localStorage.getItem('checklist_template_' + tipo);
+            const categoriasDisponiveis = obterCategoriasChecklist(m);
+            const customSet = new Set(obterCategoriasCustomLocal().map(c => c.toLowerCase()));
+            const contagemPorCategoria = {};
+            perguntas.forEach(p => {
+                const k = String(p.secao || '').trim().toLowerCase();
+                if (k) contagemPorCategoria[k] = (contagemPorCategoria[k] || 0) + 1;
+            });
+            const categoriasExibidas = categoriasDisponiveis
+                .map((nome, idx) => ({ nome, idx, qtd: contagemPorCategoria[nome.toLowerCase()] || 0, isCustom: customSet.has(nome.toLowerCase()) }))
+                .filter(c => c.qtd > 0 || c.isCustom);
 
             container.innerHTML = `
                 <div class="space-y-4 text-xs">
@@ -10849,6 +11054,9 @@ DIRETRIZES OBRIGATÓRIAS:
                             <button type="button" onclick="abrirEdicaoPergunta(null)" class="btn-industrial bg-orange-600 hover:bg-orange-700 text-white font-bold px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer">
                                 <i class="fa-solid fa-plus"></i> Nova Pergunta
                             </button>
+                            <button type="button" onclick="adicionarNovaCategoriaChecklist()" class="btn-industrial bg-white hover:bg-orange-50 text-orange-700 border border-orange-300 font-bold px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer">
+                                <i class="fa-solid fa-folder-plus"></i> Nova Categoria
+                            </button>
                             <button type="button" onclick="toggleBancoPerguntasDrawer()" class="btn-industrial bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer">
                                 <i class="fa-solid fa-boxes-stacked text-orange-600"></i> Banco de Perguntas (32)
                             </button>
@@ -10859,6 +11067,27 @@ DIRETRIZES OBRIGATÓRIAS:
                                 <i class="fa-solid fa-rotate-left"></i> Padrão Fábrica
                             </button>
                         </div>
+                    </div>
+
+                    <!-- Faixa de Categorias / Subsistemas Ativos -->
+                    <div class="bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200 flex flex-wrap items-center gap-1.5">
+                        <span class="text-[10px] uppercase font-bold text-slate-500 mr-1 flex items-center gap-1">
+                            <i class="fa-solid fa-tags text-orange-600"></i> Categorias (${categoriasExibidas.length}):
+                        </span>
+                        ${categoriasExibidas.map(cat => `
+                            <span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-slate-700 shadow-2xs">
+                                <span>${escaparHTML(cat.nome)}</span>
+                                <span class="text-[9px] font-mono-num px-1 rounded bg-slate-100 text-slate-600">${cat.qtd}</span>
+                                <button type="button" onclick="renomearCategoriaChecklist(${cat.idx})" class="text-slate-400 hover:text-orange-600 ml-0.5 cursor-pointer" title="Renomear categoria">
+                                    <i class="fa-solid fa-pen text-[9px]"></i>
+                                </button>
+                                ${(cat.isCustom || cat.qtd > 0) ? `
+                                    <button type="button" onclick="excluirCategoriaChecklist(${cat.idx})" class="text-slate-400 hover:text-red-600 cursor-pointer" title="Remover categoria">
+                                        <i class="fa-solid fa-xmark text-[10px]"></i>
+                                    </button>
+                                ` : ''}
+                            </span>
+                        `).join('')}
                     </div>
 
                     <!-- Drawer do Banco de Perguntas Prontas -->
@@ -10904,17 +11133,13 @@ DIRETRIZES OBRIGATÓRIAS:
                                 <input type="text" id="edit-pergunta-titulo" placeholder="Ex: Nível do Óleo Hidráulico" class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-orange-500">
                             </div>
                             <div>
-                                <label class="block text-[10px] uppercase font-bold text-slate-600 mb-1">Subsistema / Seção *</label>
-                                <input list="lista-secoes-chk" id="edit-pergunta-secao" placeholder="Ex: Motor e Fluidos, Rodagem, Cabine..." class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-semibold focus:outline-none focus:border-orange-500">
+                                <div class="flex items-center justify-between mb-1">
+                                    <label class="block text-[10px] uppercase font-bold text-slate-600">Subsistema / Categoria *</label>
+                                    <button type="button" onclick="adicionarNovaCategoriaChecklist()" class="text-[10px] font-bold text-orange-700 hover:text-orange-800 cursor-pointer">+ Nova Categoria</button>
+                                </div>
+                                <input list="lista-secoes-chk" id="edit-pergunta-secao" placeholder="Escolha ou digite uma nova categoria..." class="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-xs text-slate-900 font-semibold focus:outline-none focus:border-orange-500">
                                 <datalist id="lista-secoes-chk">
-                                    <option value="Motor e Fluidos">
-                                    <option value="Sistema Hidráulico">
-                                    <option value="Freios e Direção">
-                                    <option value="Rodagem e Pneus">
-                                    <option value="Elétrica e Sinalização">
-                                    <option value="Cabine e Segurança">
-                                    <option value="Estrutura e Garfos">
-                                    <option value="Veículos e Frota">
+                                    ${categoriasDisponiveis.map(cat => `<option value="${escaparHTML(cat)}">`).join('')}
                                 </datalist>
                             </div>
                         </div>
@@ -11001,7 +11226,7 @@ DIRETRIZES OBRIGATÓRIAS:
                             <button type="button" onclick="fecharFormularioPerguntaCustom()" class="btn-industrial px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 font-bold hover:bg-slate-50 text-xs cursor-pointer">
                                 Cancelar
                             </button>
-                            <button type="button" onclick="salvarNovaOuEditadaPerguntaCustom()" class="btn-industrial px-4 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer">
+                            <button type="button" id="btn-salvar-pergunta-custom" onclick="salvarNovaOuEditadaPerguntaCustom()" class="btn-industrial px-4 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer">
                                 <i class="fa-solid fa-floppy-disk"></i> Salvar Pergunta
                             </button>
                         </div>
@@ -11024,7 +11249,7 @@ DIRETRIZES OBRIGATÓRIAS:
                                             </span>
                                         </div>
                                         ${p.foto_url ? `
-                                            <div class="w-11 h-11 rounded-lg overflow-hidden border-2 border-orange-400 shadow-xs relative shrink-0 cursor-pointer group" onclick="abrirModalZoomFoto('${escaparHTML(p.foto_url)}', '${escaparHTML(p.title || p.rotulo || '')}')" title="Clique para ver a foto da peça em tamanho grande">
+                                            <div class="w-11 h-11 rounded-lg overflow-hidden border-2 border-orange-400 shadow-xs relative shrink-0 cursor-pointer group" onclick="abrirModalZoomFotoPergunta(${idx})" title="Clique para ver a foto da peça em tamanho grande">
                                                 <img src="${escaparHTML(p.foto_url)}" alt="${escaparHTML(p.title || '')}" class="w-full h-full object-cover group-hover:scale-110 transition-transform">
                                                 <span class="absolute bottom-0 right-0 bg-orange-600 text-white text-[7px] px-1 py-0.2 rounded-tl font-bold"><i class="fa-solid fa-camera"></i></span>
                                             </div>
@@ -11405,9 +11630,11 @@ DIRETRIZES OBRIGATÓRIAS:
             fotoPerguntaTempFile = null;
         }
 
-        function salvarNovaOuEditadaPerguntaCustom() {
+        let salvandoPerguntaChecklist = false;
+
+        async function salvarNovaOuEditadaPerguntaCustom() {
             const m = equipamentoSelecionado;
-            if (!m) return;
+            if (!m || salvandoPerguntaChecklist) return;
 
             const inputIdx = document.getElementById('edit-pergunta-index');
             const inputId = document.getElementById('edit-pergunta-id');
@@ -11416,15 +11643,18 @@ DIRETRIZES OBRIGATÓRIAS:
             const inputTexto = document.getElementById('edit-pergunta-texto');
             const inputIcone = document.getElementById('edit-pergunta-icone');
             const inputFotoUrl = document.getElementById('edit-pergunta-foto-url');
+            const btnSalvar = document.getElementById('btn-salvar-pergunta-custom');
+            const statusEl = document.getElementById('status-upload-foto-pergunta');
 
             const idx = parseInt(inputIdx?.value || '-1', 10);
             const titulo = inputTitulo ? inputTitulo.value.trim() : '';
-            const secao = inputSecao ? inputSecao.value.trim() : 'Geral';
+            const secao = (inputSecao ? inputSecao.value.trim() : '') || 'Inspeção Geral';
             const texto = inputTexto ? inputTexto.value.trim() : '';
             const icone = inputIcone ? inputIcone.value.trim() : 'fa-clipboard-check';
             const rawFotoUrl = (inputFotoUrl ? inputFotoUrl.value.trim() : '');
-            const finalFotoUrl = rawFotoUrl || null;
+            let finalFotoUrl = rawFotoUrl || null;
             const itemId = (inputId && inputId.value) ? inputId.value : ('custom_' + Date.now());
+            const arquivoFoto = fotoPerguntaTempFile;
 
             if (!titulo) {
                 alert("Por favor, preencha o Título do Item/Peça.");
@@ -11437,34 +11667,31 @@ DIRETRIZES OBRIGATÓRIAS:
                 return;
             }
 
-            const perguntas = getPerguntasEquipamento(m);
-            const itemObj = {
-                id: itemId,
-                title: titulo,
-                rotulo: titulo,
-                question: texto,
-                pergunta: texto,
-                secao: secao,
-                icon: icone,
-                foto_url: finalFotoUrl
-            };
-
-            if (idx >= 0 && idx < perguntas.length) {
-                perguntas[idx] = itemObj;
-            } else {
-                perguntas.push(itemObj);
+            salvandoPerguntaChecklist = true;
+            const htmlOriginalBtn = btnSalvar ? btnSalvar.innerHTML : '';
+            if (btnSalvar) {
+                btnSalvar.disabled = true;
+                btnSalvar.classList.add('opacity-70', 'cursor-wait');
+                btnSalvar.innerHTML = arquivoFoto
+                    ? '<i class="fa-solid fa-spinner fa-spin"></i> Enviando foto...'
+                    : '<i class="fa-solid fa-spinner fa-spin"></i> Salvando...';
             }
 
-            salvarPerguntasEquipamento(m.codigo, perguntas);
-
-            // Se o usuário selecionou um arquivo local e há conexão com Supabase Storage, envia em formato WebP
-            if (fotoPerguntaTempFile && typeof db !== 'undefined' && db && navigator.onLine) {
-                (async () => {
+            try {
+                // 1. Se selecionou arquivo de foto, faz upload para o Supabase Storage ANTES de gravar no banco (sem race condition)
+                if (arquivoFoto && typeof db !== 'undefined' && db && navigator.onLine) {
+                    if (statusEl) statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-orange-600 mr-1"></i> Enviando foto para a nuvem...';
                     try {
-                        const blobComprimido = await comprimirImagemParaUpload(fotoPerguntaTempFile, 800, 0.82);
-                        const nomeArquivo = `peca_${m.codigo}_${itemId}_${Date.now()}.webp`;
-                        let bucketNome = 'fotos-equipamentos';
-                        let upRes = await db.storage
+                        const blobComprimido = await comprimirImagemParaUpload(arquivoFoto, 800, 0.82);
+                        const limparSlug = (v) => String(v || '')
+                            .normalize('NFD')
+                            .replace(/[\u0300-\u036f]/g, '')
+                            .replace(/[^a-zA-Z0-9_-]/g, '_')
+                            .replace(/_+/g, '_')
+                            .replace(/^_|_$/g, '') || 'item';
+                        const nomeArquivo = `peca_${limparSlug(m.codigo)}_${limparSlug(itemId)}_${Date.now()}.webp`;
+                        const bucketNome = 'fotos-equipamentos';
+                        const { error: upErr } = await db.storage
                             .from(bucketNome)
                             .upload(nomeArquivo, blobComprimido, {
                                 contentType: 'image/webp',
@@ -11472,35 +11699,58 @@ DIRETRIZES OBRIGATÓRIAS:
                                 upsert: true
                             });
 
-                        if (upRes && upRes.error) {
-                            bucketNome = 'checklist-audios';
-                            upRes = await db.storage
-                                .from(bucketNome)
-                                .upload(nomeArquivo, blobComprimido, {
-                                    contentType: 'image/webp',
-                                    cacheControl: '31536000',
-                                    upsert: true
-                                });
-                        }
+                        if (upErr) throw upErr;
 
-                        if (upRes && !upRes.error) {
-                            const { data: pubData } = db.storage.from(bucketNome).getPublicUrl(nomeArquivo);
-                            if (pubData && pubData.publicUrl) {
-                                itemObj.foto_url = pubData.publicUrl;
-                                salvarPerguntasEquipamento(m.codigo, perguntas);
-                            }
+                        const { data: pubData } = db.storage.from(bucketNome).getPublicUrl(nomeArquivo);
+                        if (pubData && pubData.publicUrl) {
+                            finalFotoUrl = pubData.publicUrl;
                         }
                     } catch (eUp) {
-                        console.warn("Aviso upload nuvem foto peça (mantido offline/base64):", eUp);
+                        console.warn("Falha no upload da foto da peça para o Storage:", eUp);
+                        alert("A pergunta será salva, mas houve erro ao enviar a foto para a nuvem (" + (eUp?.message || "verifique a internet") + ").");
                     }
-                })();
-            }
+                }
 
-            fecharFormularioPerguntaCustom();
-            renderSubAbaChecklist(m);
+                // 2. Salva categoria personalizada caso seja nova
+                salvarCategoriaChecklistCustom(secao);
+
+                // 3. Atualiza lista e persiste 1 única vez (local + Supabase)
+                const perguntas = getPerguntasEquipamento(m);
+                const itemObj = {
+                    id: itemId,
+                    title: titulo,
+                    rotulo: titulo,
+                    question: texto,
+                    pergunta: texto,
+                    secao: secao,
+                    icon: icone,
+                    foto_url: finalFotoUrl
+                };
+
+                if (idx >= 0 && idx < perguntas.length) {
+                    perguntas[idx] = itemObj;
+                } else {
+                    perguntas.push(itemObj);
+                }
+
+                const resSave = await salvarPerguntasEquipamento(m.codigo, perguntas);
+                if (resSave && resSave.ok === false) {
+                    alert("Pergunta salva localmente, mas houve aviso ao sincronizar com o banco: " + (resSave.error?.message || "tente novamente."));
+                }
+
+                fecharFormularioPerguntaCustom();
+                renderSubAbaChecklist(m);
+            } finally {
+                salvandoPerguntaChecklist = false;
+                if (btnSalvar) {
+                    btnSalvar.disabled = false;
+                    btnSalvar.classList.remove('opacity-70', 'cursor-wait');
+                    btnSalvar.innerHTML = htmlOriginalBtn || '<i class="fa-solid fa-floppy-disk"></i> Salvar Pergunta';
+                }
+            }
         }
 
-        function reordenarPerguntaChecklist(idx, direcao) {
+        async function reordenarPerguntaChecklist(idx, direcao) {
             const m = equipamentoSelecionado;
             if (!m) return;
             const perguntas = getPerguntasEquipamento(m);
@@ -11511,11 +11761,11 @@ DIRETRIZES OBRIGATÓRIAS:
             perguntas[idx] = perguntas[novoIdx];
             perguntas[novoIdx] = temp;
 
-            salvarPerguntasEquipamento(m.codigo, perguntas);
+            await salvarPerguntasEquipamento(m.codigo, perguntas);
             renderSubAbaChecklist(m);
         }
 
-        function excluirPerguntaChecklist(idx) {
+        async function excluirPerguntaChecklist(idx) {
             const m = equipamentoSelecionado;
             if (!m) return;
             const perguntas = getPerguntasEquipamento(m);
@@ -11530,11 +11780,11 @@ DIRETRIZES OBRIGATÓRIAS:
             }
 
             perguntas.splice(idx, 1);
-            salvarPerguntasEquipamento(m.codigo, perguntas);
+            await salvarPerguntasEquipamento(m.codigo, perguntas);
             renderSubAbaChecklist(m);
         }
 
-        function adicionarPerguntaPresetChecklist(presetId) {
+        async function adicionarPerguntaPresetChecklist(presetId) {
             const m = equipamentoSelecionado;
             if (!m) return;
             const preset = BANCO_PERGUNTAS_PRESET.find(p => p.id === presetId);
@@ -11551,11 +11801,11 @@ DIRETRIZES OBRIGATÓRIAS:
                 icon: preset.icon
             });
 
-            salvarPerguntasEquipamento(m.codigo, perguntas);
+            await salvarPerguntasEquipamento(m.codigo, perguntas);
             renderSubAbaChecklist(m);
         }
 
-        function aplicarChecklistParaTodasDoTipo() {
+        async function aplicarChecklistParaTodasDoTipo() {
             const m = equipamentoSelecionado;
             if (!m) return;
             const tipo = m.tipo || m.tipo_maquina || 'empilhadeira';
@@ -11569,21 +11819,19 @@ DIRETRIZES OBRIGATÓRIAS:
             localStorage.setItem('checklist_template_' + tipo, JSON.stringify(perguntas));
 
             // 2. Replica para todas as máquinas cadastradas deste tipo
-            let count = 0;
             const listaTotal = (cacheGestor.maquinas && cacheGestor.maquinas.length > 0) ? cacheGestor.maquinas : (typeof frotaTotal !== 'undefined' ? frotaTotal : []);
-            listaTotal.forEach(maqItem => {
+            const alvos = listaTotal.filter(maqItem => {
                 const tItem = maqItem.tipo || maqItem.tipo_maquina || 'empilhadeira';
-                if (String(tItem).toLowerCase() === String(tipo).toLowerCase()) {
-                    salvarPerguntasEquipamento(maqItem.codigo, perguntas);
-                    count++;
-                }
+                return String(tItem).toLowerCase() === String(tipo).toLowerCase();
             });
 
-            alert(`✅ Sucesso! O checklist foi replicado com perfeição para ${count} equipamento(s) do tipo "${tipo}".`);
+            await Promise.all(alvos.map(maqItem => salvarPerguntasEquipamento(maqItem.codigo, perguntas.map(p => ({ ...p })))));
+
+            alert(`✅ Sucesso! O checklist foi replicado com perfeição para ${alvos.length} equipamento(s) do tipo "${tipo}".`);
             renderSubAbaChecklist(m);
         }
 
-        function restaurarChecklistFabrica() {
+        async function restaurarChecklistFabrica() {
             const m = equipamentoSelecionado;
             if (!m) return;
 
@@ -11592,6 +11840,36 @@ DIRETRIZES OBRIGATÓRIAS:
             }
 
             localStorage.removeItem('checklist_custom_maq_' + m.codigo);
+
+            const limparCustomRef = (ref) => {
+                if (ref) ref.checklist_customizado = [];
+            };
+            const maqGestor = (typeof cacheGestor !== 'undefined' && Array.isArray(cacheGestor.maquinas))
+                ? cacheGestor.maquinas.find(x => x.codigo === m.codigo)
+                : null;
+            const maqFrota = (typeof frotaTotal !== 'undefined' && Array.isArray(frotaTotal))
+                ? frotaTotal.find(x => x.codigo === m.codigo)
+                : null;
+            limparCustomRef(m);
+            limparCustomRef(maqGestor);
+            limparCustomRef(maqFrota);
+
+            if (typeof db !== 'undefined' && db) {
+                try {
+                    let idReal = m.id;
+                    const isUuid = Boolean(idReal && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idReal)));
+                    if (!isUuid && m.codigo) {
+                        const { data: dbMaq } = await db.from('maquinas').select('id').eq('codigo', m.codigo).maybeSingle();
+                        if (dbMaq && dbMaq.id) idReal = dbMaq.id;
+                    }
+                    if (idReal) {
+                        await db.from('maquinas').update({ checklist_customizado: [], updated_at: new Date().toISOString() }).eq('id', idReal);
+                    }
+                } catch (eRest) {
+                    console.warn("Aviso ao limpar checklist_customizado no Supabase:", eRest);
+                }
+            }
+
             alert(`Checklist de fábrica restaurado com sucesso para ${m.codigo}.`);
             renderSubAbaChecklist(m);
         }
