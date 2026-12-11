@@ -1746,6 +1746,34 @@
             { id: 'h_freio', secao: '7. Avaliação do Conjunto Rodante', title: 'Freio', question: 'O sistema de freio de translação está travando?', icon: 'fa-shoe-prints' }
         ];
 
+        const checklistItemsVeiculo = [
+            // Motor e Fluidos
+            { id: 'v_nivel_oleo_motor', secao: 'Motor e Fluidos', title: 'Nível do Óleo do Motor', question: 'Verifique a vareta de óleo do motor. O nível está correto?', icon: 'fa-oil-can' },
+            { id: 'v_agua_radiador', secao: 'Motor e Fluidos', title: 'Água do Radiador / Arrefecimento', question: 'O nível do reservatório de água do radiador está normal?', icon: 'fa-temperature-half' },
+            { id: 'v_vazamentos_motor', secao: 'Motor e Fluidos', title: 'Vazamentos no Motor e Câmbio', question: 'Há algum vazamento de óleo, água ou combustível sob o veículo?', icon: 'fa-triangle-exclamation' },
+            { id: 'v_mangotes_correias', secao: 'Motor e Fluidos', title: 'Mangotes, Radiador e Correias', question: 'Mangotes, radiador e correias estão íntegros e sem ressecamento?', icon: 'fa-water' },
+
+            // Freios e Direção
+            { id: 'v_freio_servico', secao: 'Freios e Direção', title: 'Freio de Serviço (Pé)', question: 'O freio de pé e a pressão de ar/fluido respondem com segurança?', icon: 'fa-shoe-prints' },
+            { id: 'v_freio_estacionamento', secao: 'Freios e Direção', title: 'Freio de Estacionamento (Mão)', question: 'O freio de mão / estacionamento segura o veículo firmemente?', icon: 'fa-parking' },
+            { id: 'v_direcao_suspensao', secao: 'Freios e Direção', title: 'Direção e Suspensão', question: 'A direção está firme, sem folgas ou ruídos anormais na suspensão?', icon: 'fa-steering-wheel' },
+
+            // Rodagem e Pneus
+            { id: 'v_estado_pneus', secao: 'Rodagem e Pneus', title: 'Estado e Calibragem dos Pneus', question: 'Os pneus estão em bom estado, calibrados e sem cortes ou bolhas?', icon: 'fa-circle-notch' },
+            { id: 'v_parafusos_rodas', secao: 'Rodagem e Pneus', title: 'Parafusos e Porcas das Rodas', question: 'Todos os parafusos e porcas das rodas estão presentes e apertados?', icon: 'fa-wrench' },
+
+            // Elétrica e Sinalização
+            { id: 'v_farois_lanternas', secao: 'Elétrica e Sinalização', title: 'Faróis, Lanternas e Setas', question: 'Faróis, lanternas, luz de freio, ré e setas funcionam perfeitamente?', icon: 'fa-lightbulb' },
+            { id: 'v_buzina_sirene', secao: 'Elétrica e Sinalização', title: 'Buzina e Alarme de Ré', question: 'A buzina e a sirene de ré estão audíveis e funcionando?', icon: 'fa-bullhorn' },
+            { id: 'v_painel_instrumentos', secao: 'Elétrica e Sinalização', title: 'Painel de Instrumentos', question: 'O painel acende sem alertas críticos e o velocímetro/odômetro funciona?', icon: 'fa-gauge-high' },
+
+            // Cabine, Segurança e Documentação
+            { id: 'v_retrovisores_vidros', secao: 'Cabine e Segurança', title: 'Retrovisores, Vidros e Limpadores', question: 'Retrovisores, para-brisa e limpadores estão limpos e em bom estado?', icon: 'fa-eye' },
+            { id: 'v_cinto_seguranca', secao: 'Cabine e Segurança', title: 'Cinto de Segurança', question: 'O cinto de segurança trava corretamente e está em bom estado?', icon: 'fa-shield-halved' },
+            { id: 'v_extintor_emergencia', secao: 'Cabine e Segurança', title: 'Extintor, Triângulo, Macaco e Estepe', question: 'Extintor, triângulo, macaco, chave de roda e estepe estão a bordo e em ordem?', icon: 'fa-fire-extinguisher' },
+            { id: 'v_documentos_tacografo', secao: 'Veículos e Frota', title: 'Documentação (CRLV) e Tacógrafo', question: 'O documento do veículo e o tacógrafo (se aplicável) estão em dia?', icon: 'fa-id-card' }
+        ];
+
         // ==================== BANCO DE DADOS DE PERGUNTAS & ÍCONES (PRESETS) ====================
         const BANCO_PERGUNTAS_PRESET = [
             // Motor e Fluídos
@@ -1964,7 +1992,10 @@
             // 3. Fallback de fábrica conforme o tipo (com injeção de fotos manuais se existirem)
             let baseLista = [];
             const tipoLimpo = String(tipo).toLowerCase();
-            if (tipoLimpo.includes('doosan') || tipoLimpo.includes('motocana')) {
+            const ehVeiculoPadrao = (m.categoria === 'veiculos') || Boolean(m.placa) || ['veiculo', 'veiculos', 'caminhao', 'pickup', 'van', 'carro'].includes(tipoLimpo);
+            if (ehVeiculoPadrao) {
+                baseLista = JSON.parse(JSON.stringify(checklistItemsVeiculo));
+            } else if (tipoLimpo.includes('doosan') || tipoLimpo.includes('motocana')) {
                 baseLista = JSON.parse(JSON.stringify(checklistItemsDoosan));
             } else if (tipoLimpo.includes('hyundai')) {
                 baseLista = JSON.parse(JSON.stringify(checklistItemsHyundai));
@@ -2020,7 +2051,7 @@
                         const { data: dbMaq } = await db.from('maquinas').select('id').eq('codigo', codigo).maybeSingle();
                         if (dbMaq && dbMaq.id) {
                             idReal = dbMaq.id;
-                            maq.id = dbMaq.id;
+                            [maqGestor, maqFrota, maqSel].forEach(ref => { if (ref) ref.id = dbMaq.id; });
                             isUuid = true;
                         }
                     }
@@ -2088,6 +2119,7 @@
                 if (custom && custom.length > 0) return custom;
             }
 
+            if (formData.categoria === 'veiculos' || formData.tipo_maquina === 'veiculo') return typeof getPerguntasEquipamento === 'function' ? getPerguntasEquipamento({ categoria: 'veiculos', tipo: 'veiculo' }) : checklistItemsVeiculo;
             if (formData.tipo_maquina === 'doosan') return typeof getPerguntasEquipamento === 'function' ? getPerguntasEquipamento({ tipo: 'doosan' }) : checklistItemsDoosan;
             if (formData.tipo_maquina === 'hyundai') return typeof getPerguntasEquipamento === 'function' ? getPerguntasEquipamento({ tipo: 'hyundai' }) : checklistItemsHyundai;
             if (formData.tipo_maquina === 'motocana') return typeof getPerguntasEquipamento === 'function' ? getPerguntasEquipamento({ tipo: 'motocana' }) : checklistItemsDoosan;
@@ -2489,9 +2521,24 @@
             return `há ${diffDias} dias (${dataFmt})`;
         }
 
+        function obterMaquinaSelecionadaOperador() {
+            const lista = (typeof cacheGestor !== 'undefined' && Array.isArray(cacheGestor.maquinas) && cacheGestor.maquinas.length > 0)
+                ? cacheGestor.maquinas
+                : (typeof frotaTotal !== 'undefined' ? frotaTotal : []);
+            const cod = formData.empilhadeira || '';
+            const id = formData.maquina_id || '';
+            return lista.find(m => (id && String(m.id) === String(id)) || (cod && (m.codigo === cod || m.nome === cod))) || null;
+        }
+
+        function equipamentoUsaKmOperador(maq = null) {
+            const m = maq || obterMaquinaSelecionadaOperador();
+            if (m && m.tipo_controle) return m.tipo_controle === 'km';
+            return formData.categoria === 'veiculos' || formData.tipo_maquina === 'veiculo';
+        }
+
         function validarHorimetroDigitado(aoAvancar = false) {
             const raw = String(formData.horimetro ?? '').trim();
-            const isVeiculo = formData.categoria === 'veiculos' || formData.tipo_maquina === 'veiculo';
+            const isVeiculo = equipamentoUsaKmOperador();
             const unidadeMetrica = isVeiculo ? 'km' : 'h';
             const nomeMetrica = isVeiculo ? 'odômetro (KM)' : 'horímetro';
 
@@ -2852,7 +2899,10 @@
                             <div class="flex flex-col gap-2.5 w-full flex-1 overflow-y-auto pr-0.5 py-1">
                                 ${veiculos.map(v => {
                                     const sel = formData.empilhadeira === v.codigo || formData.empilhadeira === v.nome;
-                                    const infoUltimo = obterUltimoRegistroHorimetro(v.codigo, v.id, v.km_atual || v.km || 0, v.updated_at);
+                                    const usaKmVeic = v.tipo_controle !== 'horas';
+                                    const leituraBase = usaKmVeic ? (v.km_atual || v.km || 0) : (v.horimetro_atual || v.horimetro || 0);
+                                    const unVeic = usaKmVeic ? 'km' : 'h';
+                                    const infoUltimo = obterUltimoRegistroHorimetro(v.codigo, v.id, leituraBase, v.updated_at);
                                     const kmVal = infoUltimo.valor || 0;
                                     const fotoHtml = v.foto_url ? `
                                         <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden shrink-0 border-2 ${sel ? 'border-orange-600 ring-2 ring-orange-300' : 'border-slate-200'} bg-slate-100 shadow-sm relative flex items-center justify-center">
@@ -2870,14 +2920,15 @@
                                         <div class="flex items-center gap-3 sm:gap-3.5 flex-1 min-w-0">
                                             ${fotoHtml}
                                             <div class="flex-1 min-w-0">
-                                                <div class="flex items-center gap-2 mb-0.5">
+                                                <div class="flex items-center gap-2 mb-0.5 flex-wrap">
                                                     <span class="font-mono-num font-black text-lg sm:text-xl text-slate-900 group-hover:text-orange-600 transition-colors">${escaparHTML(v.codigo)}</span>
                                                     <span class="text-[10px] bg-orange-100 text-orange-800 border border-orange-200 px-2 py-0.5 rounded font-mono-num font-bold uppercase">${escaparHTML(v.unidade || 'MATRIZ')}</span>
+                                                    ${v.placa && v.placa !== v.codigo ? `<span class="text-[10px] bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 rounded font-mono-num font-bold uppercase">${escaparHTML(v.placa)}</span>` : ''}
                                                 </div>
                                                 <span class="text-xs sm:text-sm text-slate-600 font-semibold block truncate">${escaparHTML(v.modelo || v.nome || 'Veículo Operacional')}</span>
                                                 <div class="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500 font-mono-num flex-wrap">
-                                                    <i class="fa-solid fa-road text-slate-400"></i>
-                                                    <span>Último: <strong class="text-slate-800 font-bold">${kmVal} km</strong></span>
+                                                    <i class="fa-solid ${usaKmVeic ? 'fa-road' : 'fa-clock'} text-slate-400"></i>
+                                                    <span>Último: <strong class="text-slate-800 font-bold">${kmVal} ${unVeic}</strong></span>
                                                     ${infoUltimo.data ? `<span class="text-[10px] text-slate-400">(${formatarTempoDecorridoHorimetro(infoUltimo.data)})</span>` : ''}
                                                 </div>
                                             </div>
@@ -3119,7 +3170,7 @@
             }
             // PASSO -3: HORÍMETRO / QUILOMETRAGEM (SEMPRE COMEÇA ZERADO, EXIBINDO ÚLTIMO REGISTRO)
             else if (currentStepIndex === -3) {
-                const isVeiculo = formData.categoria === 'veiculos' || formData.tipo_maquina === 'veiculo';
+                const isVeiculo = equipamentoUsaKmOperador();
                 const tituloMetrica = isVeiculo ? 'Quilometragem (KM)' : 'Horímetro Atual';
                 const subtituloMetrica = isVeiculo ? 'Veja o odômetro no painel do veículo' : 'Veja o número no painel da máquina';
                 const unidadeMetrica = isVeiculo ? 'km' : 'h';
@@ -4222,7 +4273,7 @@ DIRETRIZES OBRIGATÓRIAS:
             btnEnviar.disabled = true;
 
             const itemsAtuais = getChecklistItemsAtuais();
-            const isVeiculoSubmit = formData.categoria === 'veiculos' || formData.tipo_maquina === 'veiculo';
+            const isVeiculoSubmit = equipamentoUsaKmOperador();
             const horimetroNum = parseFloat(formData.horimetro) || 0;
             const horimetroAnteriorNum = parseFloat(formData.ultimo_horimetro) || 0;
             const horasTrabalhadasRegistro = (horimetroAnteriorNum > 0 && horimetroNum >= horimetroAnteriorNum)
@@ -4258,19 +4309,19 @@ DIRETRIZES OBRIGATÓRIAS:
                 cilindros_elevacao: formData.cilindros_elevacao || formData.d_cilindros_elevacao || formData.h_cilindros_elevacao || 'CONFORME',
                 cilindros_inclinacao: formData.cilindros_inclinacao || formData.d_cilindros_inclinacao || formData.h_cilindros_inclinacao || 'CONFORME',
                 mangueiras_conexoes: formData.mangueiras_conexoes || formData.d_mangueiras_cilindros || formData.h_mangueiras_conexoes || 'CONFORME',
-                estado_lanternas: formData.estado_lanternas || formData.d_farois_lanternas || formData.h_farois_lanternas || 'CONFORME',
-                buzina_sirene: formData.buzina_sirene || formData.d_buzina_sirenes || formData.h_buzina_sirenes || 'CONFORME',
-                funcionamento_painel: formData.funcionamento_painel || formData.d_painel_instrumentos || formData.h_painel_instrumentos || 'CONFORME',
-                nivel_oleo_motor: formData.nivel_oleo_motor || formData.d_nivel_oleo_motor || formData.h_nivel_oleo_motor || 'CONFORME',
-                vazamentos_motor_caixa: formData.vazamentos_motor_caixa || formData.d_vazamentos_motor || formData.h_vazamentos_motor || 'CONFORME',
-                nivel_arrefecimento: formData.nivel_arrefecimento || formData.d_nivel_arrefecimento || formData.h_nivel_arrefecimento || 'CONFORME',
-                mangotes_agua: formData.mangotes_agua || formData.d_mangotes_agua || formData.h_mangotes_agua || 'CONFORME',
-                radiador: formData.radiador || formData.d_radiador || formData.h_radiador || 'CONFORME',
-                freio_servico: formData.freio_servico || formData.d_freio_pe || formData.h_freio || 'CONFORME',
-                freio_estacionamento: formData.freio_estacionamento || formData.d_freio_estacionamento || formData.h_freio || 'CONFORME',
-                parafusos_pneu: formData.parafusos_pneu || formData.d_parafusos_rodas || 'CONFORME',
-                estado_pneus: formData.estado_pneus || formData.d_estado_pneus || formData.h_esteiras || 'CONFORME',
-                cilindros_direcao: formData.cilindros_direcao || formData.d_cilindros_direcao || 'CONFORME',
+                estado_lanternas: formData.estado_lanternas || formData.d_farois_lanternas || formData.h_farois_lanternas || formData.v_farois_lanternas || 'CONFORME',
+                buzina_sirene: formData.buzina_sirene || formData.d_buzina_sirenes || formData.h_buzina_sirenes || formData.v_buzina_sirene || 'CONFORME',
+                funcionamento_painel: formData.funcionamento_painel || formData.d_painel_instrumentos || formData.h_painel_instrumentos || formData.v_painel_instrumentos || 'CONFORME',
+                nivel_oleo_motor: formData.nivel_oleo_motor || formData.d_nivel_oleo_motor || formData.h_nivel_oleo_motor || formData.v_nivel_oleo_motor || 'CONFORME',
+                vazamentos_motor_caixa: formData.vazamentos_motor_caixa || formData.d_vazamentos_motor || formData.h_vazamentos_motor || formData.v_vazamentos_motor || 'CONFORME',
+                nivel_arrefecimento: formData.nivel_arrefecimento || formData.d_nivel_arrefecimento || formData.h_nivel_arrefecimento || formData.v_agua_radiador || 'CONFORME',
+                mangotes_agua: formData.mangotes_agua || formData.d_mangotes_agua || formData.h_mangotes_agua || formData.v_mangotes_correias || 'CONFORME',
+                radiador: formData.radiador || formData.d_radiador || formData.h_radiador || formData.v_agua_radiador || 'CONFORME',
+                freio_servico: formData.freio_servico || formData.d_freio_pe || formData.h_freio || formData.v_freio_servico || 'CONFORME',
+                freio_estacionamento: formData.freio_estacionamento || formData.d_freio_estacionamento || formData.h_freio || formData.v_freio_estacionamento || 'CONFORME',
+                parafusos_pneu: formData.parafusos_pneu || formData.d_parafusos_rodas || formData.v_parafusos_rodas || 'CONFORME',
+                estado_pneus: formData.estado_pneus || formData.d_estado_pneus || formData.h_esteiras || formData.v_estado_pneus || 'CONFORME',
+                cilindros_direcao: formData.cilindros_direcao || formData.d_cilindros_direcao || formData.v_direcao_suspensao || 'CONFORME',
                 tem_problema: temProblema,
                 resumo_ia: textoObsGeral || (temProblema ? 'Avarias apontadas no checklist operacional' : 'Checklist 100% em conformidade.'),
                 respostas_customizadas: respostasCustomizadas
@@ -8725,7 +8776,8 @@ DIRETRIZES OBRIGATÓRIAS:
                             const pctConsumido = Math.round((horasTrabalhadas / intervalo) * 100);
                             const pctVidaUtil = Math.max(0, Math.min(100, Math.round((faltam / intervalo) * 100)));
                             const venceu = faltam <= 0;
-                            const proximoTroca = faltam > 0 && faltam <= 50;
+                            const limiteAtencao = isHoras ? 50 : Math.max(500, Math.round(intervalo * 0.1));
+                            const proximoTroca = faltam > 0 && faltam <= limiteAtencao;
 
                             // Gradientes dinâmicos da "tela de carregamento" conforme o horímetro avança
                             let gradienteBarra = 'linear-gradient(90deg, #10b981 0%, #059669 100%)';
@@ -8931,8 +8983,9 @@ DIRETRIZES OBRIGATÓRIAS:
                 }
             } catch (_) {}
 
-            // 2. Busca o objeto da máquina no cache
-            const maq = (typeof cacheGestor !== 'undefined' && Array.isArray(cacheGestor.maquinas) ? cacheGestor.maquinas.find(m => m.codigo === codigo) : null)
+            // 2. Busca o objeto da máquina no cache (inclui equipamentoSelecionado em foco)
+            const maq = (typeof equipamentoSelecionado !== 'undefined' && equipamentoSelecionado && equipamentoSelecionado.codigo === codigo ? equipamentoSelecionado : null)
+                     || (typeof cacheGestor !== 'undefined' && Array.isArray(cacheGestor.maquinas) ? cacheGestor.maquinas.find(m => m.codigo === codigo) : null)
                      || (typeof frotaTotal !== 'undefined' && Array.isArray(frotaTotal) ? frotaTotal.find(m => m.codigo === codigo) : null);
 
             // 3. Se a máquina possui especificações do Supabase, o banco é autoridade máxima
@@ -8948,14 +9001,23 @@ DIRETRIZES OBRIGATÓRIAS:
                     quantidade: esp.quantidade_por_troca || 1
                 }));
 
-                // Óleo vindo do banco
-                maq.maquina_especificacoes.forEach(esp => {
-                    if (esp.categoria === 'oleo') {
-                        if (esp.item_nome === 'oleo_motor') insumos.oleo.motor = esp.especificacao || insumos.oleo.motor;
-                        if (esp.item_nome === 'oleo_hidraulico') insumos.oleo.hidraulico = esp.especificacao || insumos.oleo.hidraulico;
-                        if (esp.quantidade_por_troca) insumos.oleo.litros = esp.quantidade_por_troca + (esp.unidade ? ' ' + esp.unidade : '');
+                // Óleo vindo do banco (volume do cárter vem exclusivamente de oleo_motor, nunca de oleo_hidraulico)
+                const specsOleo = maq.maquina_especificacoes.filter(esp => esp.categoria === 'oleo');
+                if (specsOleo.length > 0) {
+                    const regMotor = specsOleo.find(esp => esp.item_nome === 'oleo_motor');
+                    const regHidr = specsOleo.find(esp => esp.item_nome === 'oleo_hidraulico');
+                    if (regMotor) {
+                        insumos.oleo.motor = regMotor.especificacao !== null && regMotor.especificacao !== undefined ? String(regMotor.especificacao) : '';
+                        if (regMotor.codigo_fabricante) {
+                            insumos.oleo.litros = String(regMotor.codigo_fabricante);
+                        } else if (regMotor.quantidade_por_troca !== null && regMotor.quantidade_por_troca !== undefined && regMotor.quantidade_por_troca !== '') {
+                            insumos.oleo.litros = `${regMotor.quantidade_por_troca}${regMotor.unidade ? ' ' + regMotor.unidade : ' L'}`;
+                        }
                     }
-                });
+                    if (regHidr) {
+                        insumos.oleo.hidraulico = regHidr.especificacao !== null && regHidr.especificacao !== undefined ? String(regHidr.especificacao) : '';
+                    }
+                }
 
                 salvarInsumosEquipamentoLocal(codigo, insumos);
             }
@@ -10650,20 +10712,20 @@ DIRETRIZES OBRIGATÓRIAS:
                             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                                 <div>
                                     <label class="block text-[10px] uppercase font-bold text-slate-600 mb-1">Óleo do Motor</label>
-                                    <input type="text" id="edit-oleo-motor" value="${insumos.oleo.motor || '15W40 Mineral CI-4'}" placeholder="Ex: 15W40 Mineral CI-4" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold focus:border-orange-500 focus:outline-none">
+                                    <input type="text" id="edit-oleo-motor" value="${escaparHTML(insumos.oleo.motor ?? '')}" placeholder="Ex: 15W40 Mineral CI-4" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold focus:border-orange-500 focus:outline-none">
                                 </div>
                                 <div>
                                     <label class="block text-[10px] uppercase font-bold text-slate-600 mb-1">Volume do Cárter</label>
-                                    <input type="text" id="edit-oleo-litros" value="${insumos.oleo.litros || '8.5 L'}" placeholder="Ex: 8.5 L" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold focus:border-orange-500 focus:outline-none">
+                                    <input type="text" id="edit-oleo-litros" value="${escaparHTML(insumos.oleo.litros ?? '')}" placeholder="Ex: 8.5 L" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold focus:border-orange-500 focus:outline-none">
                                 </div>
                                 <div>
                                     <label class="block text-[10px] uppercase font-bold text-slate-600 mb-1">Óleo Hidráulico / Transmissão</label>
-                                    <input type="text" id="edit-oleo-hidraulico" value="${insumos.oleo.hidraulico || 'ISO 68'}" placeholder="Ex: ISO 68" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold focus:border-orange-500 focus:outline-none">
+                                    <input type="text" id="edit-oleo-hidraulico" value="${escaparHTML(insumos.oleo.hidraulico ?? '')}" placeholder="Ex: ISO 68" class="w-full bg-white border border-slate-300 rounded-lg p-2 text-slate-900 font-semibold focus:border-orange-500 focus:outline-none">
                                 </div>
                             </div>
 
                             <div class="flex justify-end pt-1">
-                                <button onclick="salvarOleoPerfil()" class="btn-industrial px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-lg text-xs transition flex items-center gap-1.5 shadow-sm">
+                                <button type="button" id="btn-salvar-oleo-perfil" onclick="salvarOleoPerfil()" class="btn-industrial px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-lg text-xs transition flex items-center gap-1.5 shadow-sm cursor-pointer">
                                     <i class="fa-solid fa-floppy-disk"></i> Salvar Lubrificantes
                                 </button>
                             </div>
@@ -12310,42 +12372,102 @@ DIRETRIZES OBRIGATÓRIAS:
             const inputMotor = document.getElementById('edit-oleo-motor');
             const inputLitros = document.getElementById('edit-oleo-litros');
             const inputHidraulico = document.getElementById('edit-oleo-hidraulico');
+            const btn = document.getElementById('btn-salvar-oleo-perfil');
+            const htmlOrig = btn ? btn.innerHTML : '';
 
-            const insumos = getInsumosEquipamento(m.codigo);
-            insumos.oleo = {
-                motor: inputMotor ? inputMotor.value.trim() : '',
-                litros: inputLitros ? inputLitros.value.trim() : '',
-                hidraulico: inputHidraulico ? inputHidraulico.value.trim() : ''
-            };
+            const motorTxt = inputMotor ? inputMotor.value.trim() : '';
+            const litrosTxt = inputLitros ? inputLitros.value.trim() : '';
+            const hidraulicoTxt = inputHidraulico ? inputHidraulico.value.trim() : '';
+            const litrosNumMatch = litrosTxt.replace(',', '.').match(/\d+(\.\d+)?/);
+            const litrosNum = litrosNumMatch ? parseFloat(litrosNumMatch[0]) : null;
+            const litrosFormatado = litrosTxt || (litrosNum !== null ? `${litrosNum} L` : '');
 
-            salvarInsumosEquipamentoLocal(m.codigo, insumos);
-
-            const maquinaId = await obterIdRealMaquina(m);
-
-            if (db && maquinaId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(maquinaId))) {
-                try {
-                    await db.from('maquina_especificacoes').delete()
-                        .eq('maquina_id', maquinaId)
-                        .eq('categoria', 'oleo');
-
-                    await db.from('maquina_especificacoes').insert([
-                        { maquina_id: maquinaId, categoria: 'oleo', item_nome: 'oleo_motor', especificacao: insumos.oleo.motor, quantidade_por_troca: parseFloat(insumos.oleo.litros) || 1, unidade: 'L' },
-                        { maquina_id: maquinaId, categoria: 'oleo', item_nome: 'oleo_hidraulico', especificacao: insumos.oleo.hidraulico, quantidade_por_troca: 1, unidade: 'L' }
-                    ]);
-                } catch (e) {
-                    console.warn("Aviso ao salvar óleo no Supabase:", e);
-                }
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Salvando...';
             }
 
-            if (!Array.isArray(m.maquina_especificacoes)) m.maquina_especificacoes = [];
-            m.maquina_especificacoes = m.maquina_especificacoes.filter(s => s.categoria !== 'oleo');
-            m.maquina_especificacoes.push(
-                { maquina_id: maquinaId, categoria: 'oleo', item_nome: 'oleo_motor', especificacao: insumos.oleo.motor, quantidade_por_troca: parseFloat(insumos.oleo.litros) || 1, unidade: 'L' },
-                { maquina_id: maquinaId, categoria: 'oleo', item_nome: 'oleo_hidraulico', especificacao: insumos.oleo.hidraulico, quantidade_por_troca: 1, unidade: 'L' }
-            );
+            try {
+                const insumos = getInsumosEquipamento(m.codigo);
+                insumos.oleo = {
+                    motor: motorTxt,
+                    litros: litrosFormatado,
+                    hidraulico: hidraulicoTxt
+                };
 
-            alert("Especificações de lubrificantes salvas com sucesso!");
-            renderSubAbaPerfil();
+                const maquinaId = await obterIdRealMaquina(m);
+                const isUuid = Boolean(maquinaId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(maquinaId)));
+                let specsOleoSalvas = [
+                    {
+                        maquina_id: isUuid ? maquinaId : (m.id || null),
+                        categoria: 'oleo',
+                        item_nome: 'oleo_motor',
+                        codigo_fabricante: litrosFormatado || null,
+                        especificacao: motorTxt,
+                        quantidade_por_troca: litrosNum,
+                        unidade: 'L'
+                    },
+                    {
+                        maquina_id: isUuid ? maquinaId : (m.id || null),
+                        categoria: 'oleo',
+                        item_nome: 'oleo_hidraulico',
+                        codigo_fabricante: null,
+                        especificacao: hidraulicoTxt,
+                        quantidade_por_troca: null,
+                        unidade: 'L'
+                    }
+                ];
+
+                if (db && isUuid) {
+                    const { error: errDel } = await db
+                        .from('maquina_especificacoes')
+                        .delete()
+                        .eq('maquina_id', maquinaId)
+                        .eq('categoria', 'oleo');
+                    if (errDel) throw errDel;
+
+                    const { data: insData, error: errIns } = await db
+                        .from('maquina_especificacoes')
+                        .insert(specsOleoSalvas)
+                        .select();
+                    if (errIns) throw errIns;
+                    if (Array.isArray(insData) && insData.length > 0) {
+                        specsOleoSalvas = insData;
+                    }
+                }
+
+                // Sincroniza especificações em equipamentoSelecionado, cacheGestor.maquinas e frotaTotal
+                const aplicarOleoNaRef = (ref) => {
+                    if (!ref) return;
+                    const outras = Array.isArray(ref.maquina_especificacoes)
+                        ? ref.maquina_especificacoes.filter(s => s && s.categoria !== 'oleo')
+                        : [];
+                    ref.maquina_especificacoes = [...outras, ...specsOleoSalvas.map(s => ({ ...s }))];
+                };
+
+                aplicarOleoNaRef(m);
+                if (typeof cacheGestor !== 'undefined' && Array.isArray(cacheGestor.maquinas)) {
+                    const mCache = cacheGestor.maquinas.find(maq => maq.codigo === m.codigo || (isUuid && String(maq.id) === String(maquinaId)));
+                    if (mCache && mCache !== m) aplicarOleoNaRef(mCache);
+                }
+                if (typeof frotaTotal !== 'undefined' && Array.isArray(frotaTotal)) {
+                    const mFrota = frotaTotal.find(maq => maq.codigo === m.codigo || (isUuid && String(maq.id) === String(maquinaId)));
+                    if (mFrota && mFrota !== m) aplicarOleoNaRef(mFrota);
+                    try { localStorage.setItem('jp_frota_cache', JSON.stringify(frotaTotal)); } catch (_) {}
+                }
+
+                salvarInsumosEquipamentoLocal(m.codigo, insumos);
+                alert("Especificações de lubrificantes salvas com sucesso!");
+                renderSubAbaPerfil();
+            } catch (e) {
+                console.error("Erro ao salvar óleo no Supabase:", e);
+                alert("Erro ao salvar especificações de lubrificantes no banco: " + (e?.message || "verifique a conexão."));
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = htmlOrig || '<i class="fa-solid fa-floppy-disk"></i> Salvar Lubrificantes';
+                }
+            }
         }
 
         // ==================== ALERTA & PERIODICIDADE DE LUBRIFICAÇÃO POR MÁQUINA ====================
@@ -14375,7 +14497,10 @@ DIRETRIZES OBRIGATÓRIAS:
 
             try {
                 let osIdentificador = '';
+                const maqId = await obterIdRealMaquina(m);
+                const isUuidMaq = Boolean(maqId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(maqId)));
                 const { data, error } = await db.from('ordens_manutencao').insert([{
+                    maquina_id: isUuidMaq ? maqId : null,
                     maquina_nome: m.codigo,
                     tipo: tipoBanco,
                     origem: 'preventiva_agendada',
@@ -14441,26 +14566,42 @@ DIRETRIZES OBRIGATÓRIAS:
             try {
                 const updatePayload = {
                     codigo: codigo,
+                    nome: codigo,
                     unidade: unidade,
                     modelo: modelo,
-                    placa: placa || null,
+                    placa: placa ? placa.toUpperCase() : null,
                     chassi: chassi || null,
                     operador_atual: operador || null,
                     foto_url: fotoPersistida,
-                    updated_at: new Date()
+                    updated_at: new Date().toISOString()
                 };
 
-                await db.from('maquinas').update(updatePayload).eq('codigo', codigoAnterior);
-                const mInCache = (cacheGestor.maquinas || []).find(maq => maq.codigo === codigoAnterior || maq.id === m.id);
-                if (mInCache) {
-                    mInCache.codigo = codigo;
-                    mInCache.unidade = unidade;
-                    mInCache.operador_atual = operador || null;
-                    mInCache.foto_url = updatePayload.foto_url;
-                    mInCache.modelo = modelo;
-                    mInCache.placa = placa || null;
-                    mInCache.chassi = chassi || null;
-                }
+                const idReal = await obterIdRealMaquina(m);
+                const isUuidId = Boolean(idReal && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idReal)));
+                const queryUpd = isUuidId
+                    ? db.from('maquinas').update(updatePayload).eq('id', idReal)
+                    : db.from('maquinas').update(updatePayload).eq('codigo', codigoAnterior);
+                const { error: errUpd } = await queryUpd;
+                if (errUpd) throw errUpd;
+
+                const sincronizarRef = (lista) => {
+                    if (!Array.isArray(lista)) return;
+                    const alvo = lista.find(maq => maq.codigo === codigoAnterior || (isUuidId && String(maq.id) === String(idReal)) || maq.id === m.id);
+                    if (alvo) {
+                        alvo.codigo = codigo;
+                        alvo.nome = codigo;
+                        alvo.unidade = unidade;
+                        alvo.operador_atual = operador || null;
+                        alvo.foto_url = updatePayload.foto_url;
+                        alvo.modelo = modelo;
+                        alvo.placa = updatePayload.placa;
+                        alvo.chassi = chassi || null;
+                    }
+                };
+                sincronizarRef(cacheGestor.maquinas);
+                sincronizarRef(frotaTotal);
+                try { localStorage.setItem('jp_frota_cache', JSON.stringify(frotaTotal)); } catch (_) {}
+
                 alert("Dados técnicos, operador e foto atualizados com sucesso para todos os usuários!");
                 atualizarHeaderPerfil(m);
                 fecharModalPerfil();
@@ -14813,7 +14954,7 @@ DIRETRIZES OBRIGATÓRIAS:
                     </div>
                 `;
             } else if (subAbaConfiguracoes === 'veiculos') {
-                const fonteGeral = (frotaTotal && frotaTotal.length > 0) ? frotaTotal : (cacheGestor.maquinas || []);
+                const fonteGeral = (cacheGestor.maquinas && cacheGestor.maquinas.length > 0) ? cacheGestor.maquinas : (frotaTotal || []);
                 let veics = fonteGeral.filter(m => (m.categoria || '') === 'veiculos' || m.placa);
                 if (q) {
                     veics = veics.filter(m => 
@@ -14846,7 +14987,7 @@ DIRETRIZES OBRIGATÓRIAS:
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
                         ${veics.map(v => {
                             const fotoUrl = v.foto_url;
-                            const leitura = v.km_atual || v.horimetro_atual || 0;
+                            const leitura = v.tipo_controle === 'horas' ? (v.horimetro_atual || 0) : (v.km_atual || 0);
                             const unidade = v.unidade || 'MATRIZ';
 
                             return `
@@ -14900,7 +15041,7 @@ DIRETRIZES OBRIGATÓRIAS:
                     </div>
                 `;
             } else if (subAbaConfiguracoes === 'maquinas') {
-                const fonteGeral = (frotaTotal && frotaTotal.length > 0) ? frotaTotal : (cacheGestor.maquinas || []);
+                const fonteGeral = (cacheGestor.maquinas && cacheGestor.maquinas.length > 0) ? cacheGestor.maquinas : (frotaTotal || []);
                 let maqs = fonteGeral.filter(m => (m.categoria || 'maquinas') !== 'veiculos' && !m.placa);
                 if (q) {
                     maqs = maqs.filter(m => 
@@ -14933,7 +15074,7 @@ DIRETRIZES OBRIGATÓRIAS:
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
                         ${maqs.map(m => {
                             const fotoUrl = m.foto_url;
-                            const leitura = m.horimetro_atual || m.km_atual || 0;
+                            const leitura = m.tipo_controle === 'km' ? (m.km_atual || 0) : (m.horimetro_atual || 0);
                             const unidade = m.unidade || 'MATRIZ';
 
                             return `
@@ -15325,11 +15466,21 @@ DIRETRIZES OBRIGATÓRIAS:
                     inputFotoUrl.value = equip.foto_url || '';
                     selectUnidade.value = compararUnidade(equip.unidade, 'MACAE') ? 'MACAE' : (equip.unidade || 'MATRIZ');
                     inputCodigo.value = equip.codigo || '';
+                    if (selectTipo && equip.tipo) {
+                        const temOpcao = Array.from(selectTipo.options).some(o => o.value === equip.tipo);
+                        if (!temOpcao) {
+                            const opt = document.createElement('option');
+                            opt.value = equip.tipo;
+                            opt.textContent = equip.tipo;
+                            selectTipo.appendChild(opt);
+                        }
+                        selectTipo.value = equip.tipo;
+                    }
                     inputModelo.value = equip.modelo || equip.nome || '';
                     inputMarca.value = equip.marca || '';
                     if (inputPlaca) inputPlaca.value = equip.placa || '';
                     selectControle.value = equip.tipo_controle || (isVeic ? 'km' : 'horas');
-                    inputLeitura.value = equip.horimetro_atual || equip.km_atual || 0;
+                    inputLeitura.value = selectControle.value === 'km' ? (equip.km_atual || 0) : (equip.horimetro_atual || 0);
                     if (selectOp) selectOp.value = equip.operador_atual || '';
                     if (selectStatus) selectStatus.value = equip.status_operacional || 'operando';
 
@@ -15462,6 +15613,7 @@ DIRETRIZES OBRIGATÓRIAS:
                     fotoUrl = pubData.publicUrl;
                 }
 
+                const equipAtualMem = frotaTotal.find(m => (id && String(m.id) === String(id)) || m.codigo === codigo) || null;
                 const payload = {
                     categoria,
                     unidade,
@@ -15472,8 +15624,8 @@ DIRETRIZES OBRIGATÓRIAS:
                     marca: marca || null,
                     placa: placa ? placa.toUpperCase() : null,
                     tipo_controle: tipoControle,
-                    horimetro_atual: tipoControle === 'horas' ? leitura : 0,
-                    km_atual: tipoControle === 'km' ? leitura : 0,
+                    horimetro_atual: tipoControle === 'horas' ? leitura : (equipAtualMem ? (equipAtualMem.horimetro_atual || 0) : 0),
+                    km_atual: tipoControle === 'km' ? leitura : (equipAtualMem ? (equipAtualMem.km_atual || 0) : 0),
                     operador_atual: operadorAtual || null,
                     status_operacional: statusOperacional,
                     foto_url: fotoUrl || null,
@@ -15545,7 +15697,8 @@ DIRETRIZES OBRIGATÓRIAS:
                 if (elCountMaq) elCountMaq.innerText = frotaTotal.length;
 
                 fecharModalFormEquipamento();
-                renderConteudoSubAbaConfig();
+                if (abaAtualGestor === 'configuracoes') renderizarAbaAtualGestor();
+                else renderConteudoSubAbaConfig();
                 alert(`Equipamento "${codigo}" salvo com sucesso!`);
             } catch (err) {
                 console.error("Erro ao salvar equipamento:", err);
@@ -15581,7 +15734,8 @@ DIRETRIZES OBRIGATÓRIAS:
                 const elCountMaq = document.getElementById('count-maquinas');
                 if (elCountMaq) elCountMaq.innerText = frotaTotal.length;
 
-                renderConteudoSubAbaConfig();
+                if (abaAtualGestor === 'configuracoes') renderizarAbaAtualGestor();
+                else renderConteudoSubAbaConfig();
                 alert(`Equipamento "${codigo}" removido da frota com sucesso.`);
             } catch (err) {
                 console.error("Erro ao excluir equipamento:", err);
