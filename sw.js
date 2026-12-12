@@ -1,5 +1,5 @@
 // Service Worker para PWA WebAPK e funcionamento offline resiliente
-const CACHE_NAME = 'checklist-jpatricio-v17';
+const CACHE_NAME = 'checklist-jpatricio-v18';
 const MEDIA_CACHE_NAME = 'checklist-media-v1';
 const ASSETS_TO_CACHE = [
   './',

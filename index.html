@@ -9031,18 +9031,88 @@ DIRETRIZES OBRIGATÓRIAS:
             } catch (e) {}
         }
 
-        function atualizarHeaderPerfil(maq) {
-            if (!maq) return;
+        function limparCacheLocalFotoEquipamento(codigo) {
+            if (!codigo) return;
             try {
-                const rawExtra = localStorage.getItem('perfil_extra_' + maq.codigo);
+                localStorage.removeItem('perfil_foto_' + codigo);
+                const rawExtra = localStorage.getItem('perfil_extra_' + codigo);
                 if (rawExtra) {
                     const extra = JSON.parse(rawExtra);
-                    if (extra.operador_atual && !maq.operador_atual) maq.operador_atual = extra.operador_atual;
-                    if (extra.foto_url && !maq.foto_url) maq.foto_url = extra.foto_url;
+                    if (extra && typeof extra === 'object') {
+                        delete extra.foto_url;
+                        if (Object.keys(extra).length > 0) {
+                            localStorage.setItem('perfil_extra_' + codigo, JSON.stringify(extra));
+                        } else {
+                            localStorage.removeItem('perfil_extra_' + codigo);
+                        }
+                    }
                 }
-                const rawFoto = localStorage.getItem('perfil_foto_' + maq.codigo);
-                if (rawFoto) maq.foto_url = rawFoto;
-            } catch (e) {}
+            } catch (_) {}
+        }
+
+        function sincronizarFotoEquipamentoGlobal(codigo, id, novaFotoUrl, opcoes = {}) {
+            const fotoFinal = (novaFotoUrl && !String(novaFotoUrl).trim().startsWith('data:')) ? String(novaFotoUrl).trim() : null;
+            const codAntigo = opcoes.codigoAnterior || '';
+            const aplicarNaRef = (ref) => {
+                if (!ref) return;
+                ref.foto_url = fotoFinal;
+            };
+
+            if (typeof equipamentoSelecionado !== 'undefined' && equipamentoSelecionado) {
+                const matchSel = (id && String(equipamentoSelecionado.id) === String(id)) ||
+                    (codigo && equipamentoSelecionado.codigo === codigo) ||
+                    (codAntigo && equipamentoSelecionado.codigo === codAntigo);
+                if (matchSel) aplicarNaRef(equipamentoSelecionado);
+            }
+
+            const atualizarLista = (lista) => {
+                if (!Array.isArray(lista)) return;
+                lista.forEach(item => {
+                    if (!item) return;
+                    const match = (id && String(item.id) === String(id)) ||
+                        (codigo && item.codigo === codigo) ||
+                        (codAntigo && item.codigo === codAntigo);
+                    if (match) aplicarNaRef(item);
+                });
+            };
+            if (typeof cacheGestor !== 'undefined') atualizarLista(cacheGestor.maquinas);
+            if (typeof frotaTotal !== 'undefined') {
+                atualizarLista(frotaTotal);
+                try { localStorage.setItem('jp_frota_cache', JSON.stringify(frotaTotal)); } catch (_) {}
+            }
+
+            limparCacheLocalFotoEquipamento(codigo);
+            if (codAntigo && codAntigo !== codigo) limparCacheLocalFotoEquipamento(codAntigo);
+
+            if (typeof equipamentoSelecionado !== 'undefined' && equipamentoSelecionado &&
+                ((id && String(equipamentoSelecionado.id) === String(id)) || equipamentoSelecionado.codigo === codigo)) {
+                atualizarHeaderPerfil(equipamentoSelecionado);
+                const preview = document.getElementById('preview-foto-equipamento');
+                const placeholder = document.getElementById('preview-foto-placeholder');
+                const inputUrl = document.getElementById('dados-foto-url');
+                if (inputUrl) inputUrl.value = fotoFinal || '';
+                if (preview && placeholder) {
+                    if (fotoFinal) {
+                        preview.src = fotoFinal;
+                        preview.classList.remove('hidden');
+                        placeholder.classList.add('hidden');
+                    } else {
+                        preview.src = '';
+                        preview.classList.add('hidden');
+                        placeholder.classList.remove('hidden');
+                    }
+                }
+            }
+
+            if (opcoes.renderizarGestor !== false && typeof renderizarAbaAtualGestor === 'function' && typeof dadosGestorCarregados !== 'undefined' && dadosGestorCarregados) {
+                renderizarAbaAtualGestor();
+            }
+        }
+
+        function atualizarHeaderPerfil(maq) {
+            if (!maq) return;
+            // Remove chaves antigas de perfil_foto_ se já existe dado oficial no objeto, evitando sobrescrever com foto antiga
+            if (maq.codigo) limparCacheLocalFotoEquipamento(maq.codigo);
 
             const elCod = document.getElementById('modal-maq-codigo');
             const elUnid = document.getElementById('modal-maq-unidade');
@@ -9595,15 +9665,10 @@ DIRETRIZES OBRIGATÓRIAS:
             const statusDispClass = Number(k.disponibilidadePercent) >= 92 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' :
                                     (Number(k.disponibilidadePercent) >= 85 ? 'text-amber-700 bg-amber-50 border-amber-200' : 'text-red-700 bg-red-50 border-red-200');
 
-            // Foto e detalhes visuais em destaque do equipamento
+            // Foto e detalhes visuais em destaque do equipamento (sempre usa estado oficial atual, nunca cache antigo de perfil_foto_)
             let fotoEquip = m.foto_url || '';
             if (!fotoEquip) {
-                try {
-                    fotoEquip = localStorage.getItem('perfil_foto_' + m.codigo) || '';
-                } catch(e) {}
-            }
-            if (!fotoEquip) {
-                const maqInCache = (cacheGestor.maquinas || []).find(x => x.codigo === m.codigo) || (frotaTotal || []).find(x => x.codigo === m.codigo);
+                const maqInCache = (cacheGestor.maquinas || []).find(x => x.codigo === m.codigo || (m.id && String(x.id) === String(m.id))) || (frotaTotal || []).find(x => x.codigo === m.codigo || (m.id && String(x.id) === String(m.id)));
                 if (maqInCache && maqInCache.foto_url) {
                     fotoEquip = maqInCache.foto_url;
                 }
@@ -10941,7 +11006,8 @@ DIRETRIZES OBRIGATÓRIAS:
                                                 <i class="fa-solid fa-trash-can"></i>
                                             </button>
                                         </div>
-                                        <input type="text" id="dados-foto-url" value="${m.foto_url || ''}" placeholder="Ou cole a URL direta da imagem..." class="w-full bg-slate-50 border border-slate-300 rounded-lg p-1.5 text-[11px] text-slate-800 focus:outline-none focus:border-orange-500" onchange="atualizarPreviewFotoUrl(this.value)">
+                                        <input type="text" id="dados-foto-url" value="${escaparHTML(m.foto_url || '')}" placeholder="Ou cole a URL direta da imagem..." class="w-full bg-slate-50 border border-slate-300 rounded-lg p-1.5 text-[11px] text-slate-800 focus:outline-none focus:border-orange-500" onchange="atualizarPreviewFotoUrl(this.value)">
+                                        <p id="status-upload-foto-dados" class="text-[10px] text-slate-500 font-medium hidden"></p>
                                     </div>
                                 </div>
                             </div>
@@ -13130,164 +13196,167 @@ DIRETRIZES OBRIGATÓRIAS:
             goToStep(0);
         }
 
-        function processarUploadFoto(event) {
-            const file = event.target.files && event.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                const img = new Image();
-                img.onload = function() {
-                    const canvas = document.createElement('canvas');
-                    const maxDim = 800;
-                    let width = img.width;
-                    let height = img.height;
-                    if (width > height && width > maxDim) {
-                        height = Math.round((height * maxDim) / width);
-                        width = maxDim;
-                    } else if (height > maxDim) {
-                        width = Math.round((width * maxDim) / height);
-                        height = maxDim;
-                    }
-                    canvas.width = width;
-                    canvas.height = height;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, width, height);
-                    let dataUrl = "";
-                    try {
-                        dataUrl = canvas.toDataURL('image/webp', 0.82);
-                    } catch (_) {
-                        dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-                    }
+        let uploadFotoEquipamentoPromise = null;
 
+        function processarUploadFoto(event) {
+            const inputEl = event.target;
+            const file = inputEl && inputEl.files && inputEl.files[0];
+            if (!file) return;
+            const maqAlvo = equipamentoSelecionado;
+            if (!maqAlvo) return;
+
+            const codAtual = maqAlvo.codigo;
+            const fotoAnterior = maqAlvo.foto_url || null;
+            const statusEl = document.getElementById('status-upload-foto-dados');
+            if (statusEl) {
+                statusEl.classList.remove('hidden');
+                statusEl.className = 'text-[10px] text-orange-700 font-bold';
+                statusEl.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i> Enviando nova foto...';
+            }
+
+            const tarefaUpload = (async () => {
+                try {
+                    const blobComprimido = await comprimirImagemParaUpload(file, 800, 0.82);
+                    const previewDataUrl = await blobToDataURL(blobComprimido);
+
+                    // Preview instantâneo no modal e no cabeçalho enquanto envia
                     const preview = document.getElementById('preview-foto-equipamento');
                     const placeholder = document.getElementById('preview-foto-placeholder');
-                    const inputUrl = document.getElementById('dados-foto-url');
                     if (preview) {
-                        preview.src = dataUrl;
+                        preview.src = previewDataUrl;
                         preview.classList.remove('hidden');
                     }
                     if (placeholder) placeholder.classList.add('hidden');
-
-                    if (equipamentoSelecionado) {
-                        const fotoAnterior = equipamentoSelecionado.foto_url || '';
-                        atualizarHeaderPerfil({ ...equipamentoSelecionado, foto_url: dataUrl });
-
-                        // Sincronização Global no Supabase (Storage + Tabela maquinas) — nunca envia Base64 para o Postgres
-                        canvas.toBlob(async function(blob) {
-                            if (!blob) return;
-                            let finalUrl = '';
-                            const codAtual = equipamentoSelecionado ? equipamentoSelecionado.codigo : '';
-                            if (db && codAtual) {
-                                try {
-                                    const cleanCode = codAtual.replace(/[^a-zA-Z0-9_-]/g, '_');
-                                    const fileName = `${cleanCode}_${Date.now()}.webp`;
-                                    const { error: upErr } = await db.storage
-                                        .from('fotos-equipamentos')
-                                        .upload(fileName, blob, { contentType: 'image/webp', cacheControl: '31536000', upsert: true });
-
-                                    if (!upErr) {
-                                        const { data: pubData } = db.storage.from('fotos-equipamentos').getPublicUrl(fileName);
-                                        if (pubData && pubData.publicUrl) {
-                                            finalUrl = pubData.publicUrl;
-                                        }
-                                    }
-                                } catch(errStorage) {
-                                    console.warn("Storage upload aviso:", errStorage);
-                                }
-
-                                if (finalUrl && !finalUrl.startsWith('data:')) {
-                                    try {
-                                        await db.from('maquinas').update({
-                                            foto_url: finalUrl,
-                                            updated_at: new Date()
-                                        }).eq('codigo', codAtual);
-                                        console.log("Foto sincronizada globalmente no Supabase:", finalUrl);
-                                    } catch(dbErr) {
-                                        console.warn("Aviso ao salvar foto_url no Supabase:", dbErr);
-                                    }
-                                }
-                            }
-
-                            if (finalUrl && !finalUrl.startsWith('data:') && equipamentoSelecionado && equipamentoSelecionado.codigo === codAtual) {
-                                equipamentoSelecionado.foto_url = finalUrl;
-                                if (inputUrl) inputUrl.value = finalUrl;
-                                try {
-                                    localStorage.setItem('perfil_foto_' + codAtual, finalUrl);
-                                } catch(err){}
-                            } else if (!finalUrl && equipamentoSelecionado && equipamentoSelecionado.codigo === codAtual) {
-                                equipamentoSelecionado.foto_url = fotoAnterior;
-                                const mInCache = (cacheGestor.maquinas || []).find(m => m.codigo === codAtual);
-                                if (mInCache) mInCache.foto_url = finalUrl;
-                                atualizarHeaderPerfil(equipamentoSelecionado);
-                            }
-                        }, 'image/jpeg', 0.82);
+                    const elFotoHeader = document.getElementById('modal-maq-foto-img');
+                    const elIconeHeader = document.getElementById('modal-maq-icone');
+                    if (elFotoHeader && elIconeHeader) {
+                        elFotoHeader.src = previewDataUrl;
+                        elFotoHeader.classList.remove('hidden');
+                        elIconeHeader.classList.add('hidden');
                     }
-                };
-                img.src = e.target.result;
-            };
-            reader.readAsDataURL(file);
+
+                    if (!db) throw new Error('Banco de dados desconectado.');
+
+                    const mimeReal = blobComprimido.type || 'image/webp';
+                    const ext = mimeReal.includes('webp') ? 'webp' : 'jpg';
+                    const cleanCode = String(codAtual || 'equip')
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .replace(/[^a-zA-Z0-9_-]/g, '_') || 'equip';
+                    const fileName = `${cleanCode}_${Date.now()}.${ext}`;
+
+                    const { error: upErr } = await db.storage
+                        .from('fotos-equipamentos')
+                        .upload(fileName, blobComprimido, {
+                            contentType: mimeReal,
+                            cacheControl: '31536000',
+                            upsert: true
+                        });
+                    if (upErr) throw upErr;
+
+                    const { data: pubData } = db.storage.from('fotos-equipamentos').getPublicUrl(fileName);
+                    const finalUrl = pubData && pubData.publicUrl ? pubData.publicUrl : '';
+                    if (!finalUrl || finalUrl.startsWith('data:')) {
+                        throw new Error('Não foi possível obter a URL pública da nova foto.');
+                    }
+
+                    const idReal = await obterIdRealMaquina(maqAlvo);
+                    const isUuid = Boolean(idReal && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idReal)));
+                    const updQuery = isUuid
+                        ? db.from('maquinas').update({ foto_url: finalUrl, updated_at: new Date().toISOString() }).eq('id', idReal)
+                        : db.from('maquinas').update({ foto_url: finalUrl, updated_at: new Date().toISOString() }).eq('codigo', codAtual);
+                    const { error: dbErr } = await updQuery;
+                    if (dbErr) throw dbErr;
+
+                    sincronizarFotoEquipamentoGlobal(codAtual, idReal || maqAlvo.id, finalUrl);
+
+                    if (statusEl) {
+                        statusEl.className = 'text-[10px] text-emerald-700 font-bold';
+                        statusEl.innerHTML = '<i class="fa-solid fa-circle-check mr-1"></i> Nova foto salva e atualizada em todo o sistema!';
+                    }
+                    return finalUrl;
+                } catch (err) {
+                    console.error("Erro ao atualizar foto do equipamento:", err);
+                    sincronizarFotoEquipamentoGlobal(codAtual, maqAlvo.id, fotoAnterior, { renderizarGestor: false });
+                    if (statusEl) {
+                        statusEl.className = 'text-[10px] text-red-600 font-bold';
+                        statusEl.textContent = 'Erro ao enviar foto: ' + (err?.message || 'tente novamente.');
+                    }
+                    alert('Erro ao salvar a nova foto: ' + (err?.message || 'verifique sua conexão e tente novamente.'));
+                    return null;
+                } finally {
+                    if (inputEl) inputEl.value = '';
+                    if (uploadFotoEquipamentoPromise === tarefaUpload) {
+                        uploadFotoEquipamentoPromise = null;
+                    }
+                }
+            })();
+
+            uploadFotoEquipamentoPromise = tarefaUpload;
         }
 
         async function removerFotoEquipamento() {
-            const preview = document.getElementById('preview-foto-equipamento');
-            const placeholder = document.getElementById('preview-foto-placeholder');
-            const inputUrl = document.getElementById('dados-foto-url');
             const inputFile = document.getElementById('dados-foto-file');
-
-            if (preview) {
-                preview.src = '';
-                preview.classList.add('hidden');
-            }
-            if (placeholder) placeholder.classList.remove('hidden');
-            if (inputUrl) inputUrl.value = '';
+            const statusEl = document.getElementById('status-upload-foto-dados');
             if (inputFile) inputFile.value = '';
 
             if (equipamentoSelecionado) {
-                const cod = equipamentoSelecionado.codigo;
-                equipamentoSelecionado.foto_url = '';
-                try {
-                    localStorage.removeItem('perfil_foto_' + cod);
-                } catch(err){}
-                const mInCache = (cacheGestor.maquinas || []).find(m => m.codigo === cod);
-                if (mInCache) mInCache.foto_url = '';
-                atualizarHeaderPerfil(equipamentoSelecionado);
+                const maqAlvo = equipamentoSelecionado;
+                const cod = maqAlvo.codigo;
+                const idReal = await obterIdRealMaquina(maqAlvo);
+                const isUuid = Boolean(idReal && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idReal)));
 
                 if (db) {
                     try {
-                        await db.from('maquinas').update({ foto_url: null, updated_at: new Date() }).eq('codigo', cod);
-                    } catch(e){}
+                        const updQuery = isUuid
+                            ? db.from('maquinas').update({ foto_url: null, updated_at: new Date().toISOString() }).eq('id', idReal)
+                            : db.from('maquinas').update({ foto_url: null, updated_at: new Date().toISOString() }).eq('codigo', cod);
+                        const { error } = await updQuery;
+                        if (error) throw error;
+                    } catch (e) {
+                        console.error('Erro ao remover foto no Supabase:', e);
+                        alert('Erro ao remover foto no banco: ' + (e?.message || 'tente novamente.'));
+                        return;
+                    }
+                }
+
+                sincronizarFotoEquipamentoGlobal(cod, idReal || maqAlvo.id, null);
+                if (statusEl) {
+                    statusEl.classList.remove('hidden');
+                    statusEl.className = 'text-[10px] text-slate-600 font-semibold';
+                    statusEl.textContent = 'Foto removida.';
                 }
             }
         }
 
         async function atualizarPreviewFotoUrl(url) {
-            const preview = document.getElementById('preview-foto-equipamento');
-            const placeholder = document.getElementById('preview-foto-placeholder');
-            if (url && url.trim()) {
-                const urlLimpa = url.trim();
-                if (preview) {
-                    preview.src = urlLimpa;
-                    preview.classList.remove('hidden');
-                }
-                if (placeholder) placeholder.classList.add('hidden');
-                if (equipamentoSelecionado) {
-                    const cod = equipamentoSelecionado.codigo;
-                    equipamentoSelecionado.foto_url = urlLimpa;
-                    try {
-                        localStorage.setItem('perfil_foto_' + cod, urlLimpa);
-                    } catch(err){}
-                    const mInCache = (cacheGestor.maquinas || []).find(m => m.codigo === cod);
-                    if (mInCache) mInCache.foto_url = urlLimpa;
-                    atualizarHeaderPerfil(equipamentoSelecionado);
+            const urlLimpa = (url || '').trim();
+            if (!urlLimpa) {
+                await removerFotoEquipamento();
+                return;
+            }
+            if (urlLimpa.startsWith('data:')) return;
 
-                    if (db) {
-                        try {
-                            await db.from('maquinas').update({ foto_url: urlLimpa, updated_at: new Date() }).eq('codigo', cod);
-                        } catch(e){}
+            if (equipamentoSelecionado) {
+                const maqAlvo = equipamentoSelecionado;
+                const cod = maqAlvo.codigo;
+                const idReal = await obterIdRealMaquina(maqAlvo);
+                const isUuid = Boolean(idReal && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idReal)));
+
+                if (db) {
+                    try {
+                        const updQuery = isUuid
+                            ? db.from('maquinas').update({ foto_url: urlLimpa, updated_at: new Date().toISOString() }).eq('id', idReal)
+                            : db.from('maquinas').update({ foto_url: urlLimpa, updated_at: new Date().toISOString() }).eq('codigo', cod);
+                        const { error } = await updQuery;
+                        if (error) throw error;
+                    } catch (e) {
+                        console.error('Erro ao atualizar URL da foto no Supabase:', e);
+                        alert('Erro ao salvar URL da foto: ' + (e?.message || 'tente novamente.'));
+                        return;
                     }
                 }
-            } else {
-                removerFotoEquipamento();
+                sincronizarFotoEquipamentoGlobal(cod, idReal || maqAlvo.id, urlLimpa);
             }
         }
 
@@ -14533,35 +14602,35 @@ DIRETRIZES OBRIGATÓRIAS:
         async function salvarDadosTecnicos() {
             const m = equipamentoSelecionado;
             if (!m || !db) return;
+
+            // Se ainda houver um upload de foto em andamento, aguarda finalizar para não sobrescrever com a URL antiga
+            if (uploadFotoEquipamentoPromise) {
+                await uploadFotoEquipamentoPromise;
+            }
+
             const codigo = document.getElementById('dados-codigo').value.trim();
             const unidade = document.getElementById('dados-unidade').value;
             const modelo = document.getElementById('dados-modelo').value.trim();
             const placa = document.getElementById('dados-placa').value.trim();
             const chassi = document.getElementById('dados-chassi').value.trim();
             const operador = document.getElementById('dados-operador') ? document.getElementById('dados-operador').value.trim() : '';
-            const fotoUrlRaw = document.getElementById('dados-foto-url') ? document.getElementById('dados-foto-url').value.trim() : '';
+            const inputFotoEl = document.getElementById('dados-foto-url');
+            const fotoUrlRaw = inputFotoEl ? inputFotoEl.value.trim() : '';
             const fotoUrl = (fotoUrlRaw && !fotoUrlRaw.startsWith('data:')) ? fotoUrlRaw : '';
             const fotoAtualLimpa = (m.foto_url && !String(m.foto_url).trim().startsWith('data:')) ? m.foto_url : '';
-            const fotoPersistida = fotoUrl || fotoAtualLimpa || null;
+            const fotoPersistida = inputFotoEl ? (fotoUrl || null) : (fotoAtualLimpa || null);
 
             const codigoAnterior = m.codigo;
             m.codigo = codigo;
             m.unidade = unidade;
             m.modelo = modelo;
-            m.placa = placa || null;
+            m.placa = placa ? placa.toUpperCase() : null;
             m.chassi = chassi || null;
             m.operador_atual = operador || null;
-            if (fotoPersistida) m.foto_url = fotoPersistida;
+            m.foto_url = fotoPersistida;
 
-            try {
-                localStorage.setItem('perfil_extra_' + m.codigo, JSON.stringify({
-                    operador_atual: operador,
-                    foto_url: fotoPersistida
-                }));
-                if (fotoPersistida) {
-                    localStorage.setItem('perfil_foto_' + m.codigo, fotoPersistida);
-                }
-            } catch (e) {}
+            limparCacheLocalFotoEquipamento(codigoAnterior);
+            limparCacheLocalFotoEquipamento(codigo);
 
             try {
                 const updatePayload = {
@@ -15661,6 +15730,7 @@ DIRETRIZES OBRIGATÓRIAS:
 
                 // Atualiza em frotaTotal
                 const idx = frotaTotal.findIndex(m => (id && String(m.id) === String(id)) || m.codigo === codigo);
+                const codigoAntigoEquip = idx >= 0 ? frotaTotal[idx].codigo : '';
                 if (idx >= 0) {
                     frotaTotal[idx] = { ...frotaTotal[idx], ...itemAtualizado };
                 } else {
@@ -15670,7 +15740,7 @@ DIRETRIZES OBRIGATÓRIAS:
                 // Atualiza em cacheGestor.maquinas
                 if (typeof cacheGestor !== 'undefined') {
                     if (!cacheGestor.maquinas) cacheGestor.maquinas = [];
-                    const idxCache = cacheGestor.maquinas.findIndex(m => (id && String(m.id) === String(id)) || m.codigo === codigo);
+                    const idxCache = cacheGestor.maquinas.findIndex(m => (id && String(m.id) === String(id)) || m.codigo === codigo || (codigoAntigoEquip && m.codigo === codigoAntigoEquip));
                     if (idxCache >= 0) {
                         cacheGestor.maquinas[idxCache] = { ...cacheGestor.maquinas[idxCache], ...itemAtualizado };
                     } else {
@@ -15678,6 +15748,7 @@ DIRETRIZES OBRIGATÓRIAS:
                     }
                 }
 
+                sincronizarFotoEquipamentoGlobal(codigo, resolvedId, payload.foto_url, { codigoAnterior: codigoAntigoEquip, renderizarGestor: false });
                 try { localStorage.setItem('jp_frota_cache', JSON.stringify(frotaTotal)); } catch (_) {}
 
                 // Se operador foi vinculado ao equipamento, atualiza o operador_padrao do operador também
