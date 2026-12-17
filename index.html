@@ -10893,7 +10893,7 @@ DIRETRIZES OBRIGATÓRIAS:
                                                         Cód: ${escaparHTML(f.codigo)}
                                                     </p>
                                                 </div>
-                                                <button type="button" onclick="excluirFiltroPerfil('${f.id || ''}', '${escaparHTML(f.codigo)}')" class="w-7 h-7 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center transition shrink-0" title="Excluir este filtro">
+                                                <button type="button" data-filtro-id="${escaparHTML(f.id || '')}" data-filtro-codigo="${escaparHTML(f.codigo || '')}" onclick="excluirFiltroPerfil(this.dataset.filtroId, this.dataset.filtroCodigo)" class="w-7 h-7 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center transition shrink-0" title="Excluir este filtro">
                                                     <i class="fa-regular fa-trash-can text-xs"></i>
                                                 </button>
                                             </div>
@@ -12266,10 +12266,20 @@ DIRETRIZES OBRIGATÓRIAS:
             }
 
             const maquinaId = await obterIdRealMaquina(m);
+            const isUuidMaq = Boolean(maquinaId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(maquinaId)));
             let novoId = 'f_' + Date.now();
 
-            if (db && maquinaId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(maquinaId))) {
+            if (db && isUuidMaq) {
                 try {
+                    // Remove eventual registro anterior com o mesmo código nesta máquina/veículo para não duplicar no banco
+                    const { error: delErr } = await db
+                        .from('maquina_especificacoes')
+                        .delete()
+                        .eq('maquina_id', maquinaId)
+                        .eq('categoria', 'filtro')
+                        .eq('codigo_fabricante', codigo);
+                    if (delErr) throw delErr;
+
                     const { data, error } = await db.from('maquina_especificacoes').insert([{
                         maquina_id: maquinaId,
                         categoria: 'filtro',
@@ -12279,14 +12289,14 @@ DIRETRIZES OBRIGATÓRIAS:
                         quantidade_por_troca: 1
                     }]).select();
 
-                    if (error) {
-                        console.error("Erro ao inserir filtro no Supabase:", error);
-                        alert("Atenção: Houve um erro ao gravar no banco: " + (error.message || error));
-                    } else if (data && data[0] && data[0].id) {
+                    if (error) throw error;
+                    if (data && data[0] && data[0].id) {
                         novoId = data[0].id;
                     }
                 } catch (e) {
-                    console.warn("Aviso ao salvar filtro no Supabase:", e);
+                    console.error("Erro ao salvar filtro no Supabase:", e);
+                    alert("Erro ao gravar filtro no banco: " + (e?.message || e));
+                    return;
                 }
             }
 
@@ -12309,14 +12319,15 @@ DIRETRIZES OBRIGATÓRIAS:
             const atualizarNaLista = (lista) => {
                 if (!Array.isArray(lista)) return;
                 const item = lista.find(maq => maq.codigo === m.codigo || (maquinaId && maq.id === maquinaId));
-                if (item) {
+                if (item && item !== m) {
                     if (!Array.isArray(item.maquina_especificacoes)) item.maquina_especificacoes = [];
                     item.maquina_especificacoes = item.maquina_especificacoes.filter(s => !(s.categoria === 'filtro' && s.codigo_fabricante === codigo));
-                    item.maquina_especificacoes.push(novaSpec);
+                    item.maquina_especificacoes.push({ ...novaSpec });
                 }
             };
             atualizarNaLista(cacheGestor.maquinas);
             atualizarNaLista(frotaTotal);
+            try { localStorage.setItem('jp_frota_cache', JSON.stringify(frotaTotal)); } catch (_) {}
 
             // Atualiza localStorage
             const insumos = getInsumosEquipamento(m.codigo);
@@ -12373,6 +12384,7 @@ DIRETRIZES OBRIGATÓRIAS:
             };
             removerNaLista(cacheGestor.maquinas);
             removerNaLista(frotaTotal);
+            try { localStorage.setItem('jp_frota_cache', JSON.stringify(frotaTotal)); } catch (_) {}
 
             // Atualiza localStorage
             let insumos = { oleo: { motor: '15W40 Mineral CI-4', litros: '8.5 L', hidraulico: 'ISO 68' }, filtros: [] };
