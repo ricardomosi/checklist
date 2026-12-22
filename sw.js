@@ -1,5 +1,5 @@
 // Service Worker para PWA WebAPK e funcionamento offline resiliente
-const CACHE_NAME = 'checklist-jpatricio-v19';
+const CACHE_NAME = 'checklist-jpatricio-v20';
 const MEDIA_CACHE_NAME = 'checklist-media-v1';
 const ASSETS_TO_CACHE = [
   './',
@@ -43,18 +43,20 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const reqUrl = event.request.url;
 
-  // Cache-first para mídias públicas do Supabase Storage (evita consumo repetido de Cached Egress)
+  // Cache-first para mídias públicas do Supabase Storage (usa CORS para gravar status 200 real e evitar respostas opacas não cacheadas)
   if (reqUrl.includes('.supabase.co/storage/v1/object/public/') && !event.request.headers.has('range')) {
     event.respondWith(
       caches.open(MEDIA_CACHE_NAME).then((cache) => {
-        return cache.match(event.request).then((cachedMedia) => {
+        return cache.match(reqUrl).then((cachedMedia) => {
           if (cachedMedia) return cachedMedia;
-          return fetch(event.request).then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200) {
-              cache.put(event.request, networkResponse.clone());
-            }
-            return networkResponse;
-          });
+          return fetch(new Request(reqUrl, { mode: 'cors', credentials: 'omit' }))
+            .then((networkResponse) => {
+              if (networkResponse && networkResponse.status === 200) {
+                cache.put(reqUrl, networkResponse.clone()).catch(() => {});
+              }
+              return networkResponse;
+            })
+            .catch(() => fetch(event.request));
         });
       })
     );

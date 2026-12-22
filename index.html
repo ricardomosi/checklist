@@ -2228,11 +2228,13 @@
 
                 const { data: chks } = await db
                     .from('checklists')
-                    .select('id, maquina_id, empilhadeira, operador, horimetro, tem_problema, created_at, respostas_customizadas')
+                    .select('id, maquina_id, empilhadeira, operador, horimetro, tem_problema, created_at')
                     .order('created_at', { ascending: false })
-                    .limit(60);
+                    .limit(25);
                 if (chks && chks.length > 0) {
-                    cacheGestor.checklists = chks;
+                    if (!dadosGestorCarregados && (!Array.isArray(cacheGestor.checklists) || cacheGestor.checklists.length === 0)) {
+                        cacheGestor.checklists = chks;
+                    }
                     try { localStorage.setItem('jp_checklists_cache', JSON.stringify(chks)); } catch (_) {}
                 }
 
@@ -4022,22 +4024,36 @@ DIRETRIZES OBRIGATÓRIAS:
                     throw new Error("Seu navegador não suporta captura de microfone.");
                 }
 
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                let stream;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+                    });
+                } catch (_) {
+                    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                }
                 let options = {};
                 if (typeof MediaRecorder !== 'undefined') {
                     if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
-                        options = { mimeType: 'audio/webm;codecs=opus' };
+                        options = { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 20000 };
                     } else if (MediaRecorder.isTypeSupported('audio/webm')) {
-                        options = { mimeType: 'audio/webm' };
+                        options = { mimeType: 'audio/webm', audioBitsPerSecond: 20000 };
                     } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
-                        options = { mimeType: 'audio/mp4' };
+                        options = { mimeType: 'audio/mp4', audioBitsPerSecond: 24000 };
+                    } else {
+                        options = { audioBitsPerSecond: 20000 };
                     }
                 }
 
                 try {
                     mediaRecorder = new MediaRecorder(stream, options);
                 } catch (recErr) {
-                    mediaRecorder = new MediaRecorder(stream);
+                    try {
+                        const fallbackOpts = options.mimeType ? { mimeType: options.mimeType } : undefined;
+                        mediaRecorder = fallbackOpts ? new MediaRecorder(stream, fallbackOpts) : new MediaRecorder(stream);
+                    } catch (_) {
+                        mediaRecorder = new MediaRecorder(stream);
+                    }
                 }
 
                 audioChunks = [];
@@ -5030,7 +5046,40 @@ DIRETRIZES OBRIGATÓRIAS:
         let anoAtualCalendario = new Date().getFullYear();
         let dataBaseSemanal = new Date(); // Referência para navegação semanal
 
+        const GESTOR_CHK_CACHE_KEY = 'jp_gestor_checklists_v1';
+        const GESTOR_CHK_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12h para Delta Sync antes de reconciliação completa
         let ultimaAtualizacaoGestor = 0;
+
+        function lerCacheChecklistsGestor() {
+            try {
+                const raw = localStorage.getItem(GESTOR_CHK_CACHE_KEY);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (!parsed || !Array.isArray(parsed.rows) || parsed.rows.length === 0) return null;
+                const salvoEm = Number(parsed.savedAt || 0);
+                if (!salvoEm || (Date.now() - salvoEm) > GESTOR_CHK_CACHE_TTL_MS) return null;
+                return parsed;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function salvarCacheChecklistsGestor(rows, cursorIso = null) {
+            try {
+                const lista = Array.isArray(rows) ? rows.slice(0, 350) : [];
+                let maxCursor = cursorIso || null;
+                for (const r of lista) {
+                    if (r?.created_at && (!maxCursor || r.created_at > maxCursor)) {
+                        maxCursor = r.created_at;
+                    }
+                }
+                localStorage.setItem(GESTOR_CHK_CACHE_KEY, JSON.stringify({
+                    savedAt: Date.now(),
+                    cursor: maxCursor,
+                    rows: lista
+                }));
+            } catch (_) {}
+        }
 
         async function carregarDadosGestor(forcar = false) {
             if (carregandoGestor) return;
@@ -5044,8 +5093,24 @@ DIRETRIZES OBRIGATÓRIAS:
             const btnRefreshIcon = document.querySelector('.refresh-button i');
             if (btnRefreshIcon) btnRefreshIcon.classList.add('fa-spin');
 
-            // Exibe spinner apenas na primeira carga para evitar tela piscando
-            if (!dadosGestorCarregados && container) {
+            // Hidrata cache persistente de checklists imediatamente para evitar piscada/tela vazia no F5
+            const cachePersistido = !forcar ? lerCacheChecklistsGestor() : null;
+            let baseChecklists = [];
+            let deltaSinceIso = null;
+
+            if (cachePersistido && cachePersistido.rows.length > 0 && cachePersistido.cursor) {
+                baseChecklists = cachePersistido.rows;
+                const ms = Date.parse(cachePersistido.cursor);
+                if (Number.isFinite(ms)) {
+                    deltaSinceIso = new Date(Math.max(0, ms - 5000)).toISOString();
+                }
+                if (!dadosGestorCarregados) {
+                    cacheGestor.checklists = baseChecklists;
+                }
+            }
+
+            // Exibe spinner apenas na primeira carga sem cache local para evitar tela piscando
+            if (!dadosGestorCarregados && baseChecklists.length === 0 && container) {
                 container.innerHTML = '<div class="flex items-center justify-center h-48 text-orange-700 text-sm font-bold"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Atualizando dados em tempo real...</div>';
             }
 
@@ -5057,12 +5122,17 @@ DIRETRIZES OBRIGATÓRIAS:
             }
 
             try {
+                const chkSelect = 'id, maquina_id, tipo_checklist, empilhadeira, operador, horimetro, respostas_customizadas, tem_problema, resumo_ia, status_ia, categoria, tipo_maquina, unidade, observacao_texto, created_at, checklist_observacoes(id, checklist_id, ordem, texto_original, texto_corrigido_ia, audio_url, created_at)';
+                let chkQuery = db.from('checklists').select(chkSelect).order('created_at', { ascending: false });
+                if (deltaSinceIso) {
+                    chkQuery = chkQuery.gt('created_at', deltaSinceIso).limit(100);
+                } else {
+                    chkQuery = chkQuery.limit(350);
+                }
+
                 const [resMaq, resChk, resOS, resSOS, resOps] = await Promise.all([
                     db.from('maquinas').select('*, maquina_especificacoes(*)').order('unidade').order('codigo'),
-                    db.from('checklists')
-                        .select('id, maquina_id, tipo_checklist, empilhadeira, operador, horimetro, respostas_customizadas, tem_problema, resumo_ia, status_ia, categoria, tipo_maquina, unidade, observacao_texto, created_at, checklist_observacoes(id, checklist_id, ordem, texto_original, texto_corrigido_ia, audio_url, created_at)')
-                        .order('created_at', { ascending: false })
-                        .limit(350),
+                    chkQuery,
                     db.from('ordens_manutencao').select('*').order('created_at', { ascending: false }),
                     db.from('chamados_emergencia').select('*').order('created_at', { ascending: false }).limit(20),
                     db.from('operadores').select('*').order('nome')
@@ -5071,10 +5141,25 @@ DIRETRIZES OBRIGATÓRIAS:
                 const falha = [resMaq, resChk, resOS, resSOS, resOps].find(resultado => resultado.error);
                 if (falha) throw falha.error;
 
+                let checklistsFinais = resChk.data || [];
+                if (deltaSinceIso && baseChecklists.length > 0) {
+                    const mapa = new Map();
+                    for (const row of baseChecklists) {
+                        if (row && row.id) mapa.set(row.id, row);
+                    }
+                    for (const row of checklistsFinais) {
+                        if (row && row.id) mapa.set(row.id, row);
+                    }
+                    checklistsFinais = Array.from(mapa.values())
+                        .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))
+                        .slice(0, 350);
+                }
+
                 cacheGestor.maquinas = (resMaq.data && resMaq.data.length > 0) ? resMaq.data : frotaTotal;
-                cacheGestor.checklists = resChk.data || [];
+                cacheGestor.checklists = checklistsFinais;
                 cacheGestor.ordens = resOS.data || [];
                 cacheGestor.chamados = resSOS.data || [];
+                salvarCacheChecklistsGestor(checklistsFinais);
                 if (resOps && resOps.data && resOps.data.length > 0) {
                     listaOperadores = resOps.data;
                     try { localStorage.setItem('jp_operadores_cache', JSON.stringify(listaOperadores)); } catch (_) {}
@@ -6807,6 +6892,7 @@ DIRETRIZES OBRIGATÓRIAS:
 
                 const idsSet = new Set(ids);
                 cacheGestor.checklists = cacheGestor.checklists.filter(c => !idsSet.has(c.id));
+                salvarCacheChecklistsGestor(cacheGestor.checklists);
                 cacheGestor.ordens.forEach(o => {
                     if (idsSet.has(o.checklist_id)) o.checklist_id = null;
                 });
@@ -14337,6 +14423,7 @@ DIRETRIZES OBRIGATÓRIAS:
                         window.historicoChecklistsPorMaquina[m.codigo].forEach(atualizarItemCache);
                     }
                     try { localStorage.setItem('jp_checklists_cache', JSON.stringify((cacheGestor.checklists || []).slice(0, 100))); } catch (_) {}
+                    if (typeof salvarCacheChecklistsGestor === 'function') salvarCacheChecklistsGestor(cacheGestor.checklists);
 
                     const registrosAtualizados = obterRegistrosHorimetroMaquina(m);
                     if (syncAtual && registrosAtualizados.length > 0 && String(registrosAtualizados[0].id) === String(chk.id)) {
@@ -17689,8 +17776,29 @@ DIRETRIZES OBRIGATÓRIAS:
 
             if (!isSosRecording) {
                 try {
-                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    sosMediaRecorder = new MediaRecorder(stream);
+                    let stream;
+                    try {
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+                        });
+                    } catch (_) {
+                        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    }
+                    let sosOpts = {};
+                    if (typeof MediaRecorder !== 'undefined') {
+                        if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+                            sosOpts = { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 20000 };
+                        } else if (MediaRecorder.isTypeSupported('audio/webm')) {
+                            sosOpts = { mimeType: 'audio/webm', audioBitsPerSecond: 20000 };
+                        } else {
+                            sosOpts = { audioBitsPerSecond: 20000 };
+                        }
+                    }
+                    try {
+                        sosMediaRecorder = new MediaRecorder(stream, sosOpts);
+                    } catch (_) {
+                        sosMediaRecorder = new MediaRecorder(stream);
+                    }
                     sosAudioChunks = [];
                     isSosRecording = true;
                     liveTranscribedText = "";
